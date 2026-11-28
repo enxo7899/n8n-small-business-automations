@@ -1,0 +1,563 @@
+{
+  "id": "sbDemo5LedgerRAG",
+  "name": "Demo 5 · Accounting firm: RAG knowledge assistant (cited answers)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 5 · Ledger & Co: RAG knowledge assistant\n**Top: indexing.** The firm's own guides (fees, deadlines, onboarding, expenses) are split into chunks, embedded with Gemini embeddings and stored in a vector store. A second route lets staff upload any PDF and it becomes searchable straight away.\n\n**Bottom: answering.** A chat agent searches the store before every answer, cites the document title after each fact, and says plainly when something isn't in the guides instead of guessing.\n\nSimple Vector Store keeps the demo self-contained; production uses Supabase pgvector, Qdrant or Pinecone (same nodes, different store).",
+        "height": 300,
+        "width": 640
+      },
+      "id": "a3356cd8-f7ed-5016-979b-7875fbad74aa",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        -560
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f858391b-1355-58d2-97f7-5d346332b66b",
+      "name": "Index firm guides (run once)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ledger & Co's own documents. In a client build these come from Google Drive / SharePoint\n// (a Drive trigger re-indexes a file whenever it changes).\nconst docs = [\n { title: 'Services and fees 2026/27', text: `Ledger & Co Chartered Accountants, Brighton. Fixed monthly fees, billed by direct debit on the 1st.\nSole trader package: £85 per month (+VAT). Includes self assessment tax return, quarterly Making Tax Digital (MTD) for Income Tax submissions, bookkeeping review, and unlimited email support.\nLimited company package: from £195 per month (+VAT) for turnover up to £250,000. Includes year-end accounts, corporation tax return (CT600), confirmation statement, director self assessment for one director, quarterly VAT returns and payroll for up to 5 employees.\nPayroll for more than 5 employees: £6 per employee per month. Additional director self assessment: £25 per month.\nOne-off self assessment (no package): £420 (+VAT) if records are received by 31 October, £560 (+VAT) if received after 31 October.\nRental property schedule: £150 per property per year. Capital gains computation: from £250.\nWe do not offer financial advice, investment advice or mortgage advice.` },\n { title: 'Key deadlines and what we need from you', text: `Self assessment: online returns for the 2025/26 tax year are due 31 January 2027, with any balancing payment and first payment on account. Second payment on account is due 31 July 2027.\nTo file on time we need your records by 31 October. Late records may not be filed before the deadline and the late filing penalty is £100, rising after three months.\nMaking Tax Digital for Income Tax: from 6 April 2026 sole traders and landlords with qualifying income over £50,000 must keep digital records and send quarterly updates. Quarterly updates are due 7 August, 7 November, 7 February and 7 May. Clients on our sole trader package: we submit these for you if your bookkeeping app is connected by the 1st of the deadline month.\nVAT returns: due one month and seven days after the end of the VAT quarter. We need your bookkeeping up to date 14 days before the deadline.\nLimited companies: accounts are due at Companies House 9 months after the year end; corporation tax is payable 9 months and 1 day after the year end; the CT600 return is due 12 months after the year end.` },\n { title: 'Onboarding checklist for new clients', text: `To start working with us we need: signed engagement letter; photo ID and proof of address for each director or the sole trader (anti-money-laundering checks, required by law); your Unique Taxpayer Reference (UTR) and National Insurance number; company registration number and Companies House authentication code for limited companies; a 64-8 authorisation so we can speak to HMRC for you (we send it, you sign it); read-only access to your bank feed or bookkeeping software (we support Xero, QuickBooks and FreeAgent); last year's tax return or accounts if you had a previous accountant (we send them a professional clearance letter).\nOnboarding takes 5 to 10 working days once we have everything. Your client manager will book a 30 minute welcome call.` },\n { title: 'Expenses guide for sole traders', text: `Allowable expenses must be wholly and exclusively for business. Common allowable costs: stock and materials, business insurance, accountancy fees, phone and broadband (business share), software subscriptions, professional subscriptions, business travel (not commuting), and work clothing that is a uniform or protective.\nWorking from home: you can claim a flat rate of £10 per month (25 to 50 hours), £18 (51 to 100 hours) or £26 (101+ hours), or a proportion of actual costs.\nVehicle: use simplified mileage of 45p per mile for the first 10,000 business miles and 25p after, or actual costs, but not both for the same vehicle.\nNot allowable: entertaining clients, everyday clothing, fines and penalties, personal use share of any cost.\nKeep receipts for at least 5 years after the 31 January filing deadline of the relevant tax year. Photos of receipts in your bookkeeping app are fine.` },\n];\nreturn docs.map(d => ({ json: d }));"
+      },
+      "id": "801a5b4e-0ca4-534f-82ae-b28fdaf3d792",
+      "name": "Firm documents",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "memoryKey": {
+          "__rl": true,
+          "mode": "list",
+          "value": "ledger_kb",
+          "cachedResultName": "ledger_kb"
+        },
+        "clearStore": true
+      },
+      "id": "796d9941-405f-5840-9f4b-63522a5b12a4",
+      "name": "Store chunks + embeddings",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        -160,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "dataType": "json",
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.text }}",
+        "textSplittingMode": "custom",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "title",
+                "value": "={{ $json.title }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "15919acf-ab3a-55a0-8a29-a36d48fc07e1",
+      "name": "Load text + title metadata",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        -60,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 700,
+        "chunkOverlap": 120,
+        "options": {}
+      },
+      "id": "44fee7df-cf11-5737-9fee-1abed0a98313",
+      "name": "Split into ~700-char chunks",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-001"
+      },
+      "id": "866752f0-4eed-590a-bce1-0c93ee06f5d9",
+      "name": "Gemini embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -220,
+        40
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ledger-kb-upload",
+        "responseMode": "lastNode",
+        "options": {
+          "binaryPropertyName": "doc"
+        }
+      },
+      "id": "7aaea01b-3219-5026-b43a-3579a9943de4",
+      "name": "Upload a document (PDF)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        380,
+        -180
+      ],
+      "webhookId": "ledger-kb-upload"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "memoryKey": {
+          "__rl": true,
+          "mode": "list",
+          "value": "ledger_kb",
+          "cachedResultName": "ledger_kb"
+        },
+        "clearStore": false
+      },
+      "id": "b8dde35c-47ab-5be1-bf5e-cbfaee4ed804",
+      "name": "Add PDF to the store",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        620,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "dataType": "binary",
+        "binaryMode": "specificField",
+        "binaryDataKey": "doc0",
+        "loader": "pdfLoader",
+        "textSplittingMode": "custom",
+        "options": {
+          "splitPages": false,
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "title",
+                "value": "={{ $json.body.title || $binary.doc0.fileName }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "5fdb0180-359c-5eed-8174-abb5b380afeb",
+      "name": "Load PDF + title metadata",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 700,
+        "chunkOverlap": 120,
+        "options": {}
+      },
+      "id": "20cf7272-bcff-595b-b53d-d001d1247c80",
+      "name": "Split PDF into chunks",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        740,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-001"
+      },
+      "id": "9ad9fd8c-1a88-56c6-970a-a541e3958751",
+      "name": "Gemini embeddings (upload)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        560,
+        40
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "status",
+              "name": "status",
+              "type": "string",
+              "value": "indexed"
+            },
+            {
+              "id": "chunks",
+              "name": "chunks",
+              "type": "number",
+              "value": "={{ $input.all().length }}"
+            },
+            {
+              "id": "title",
+              "name": "title",
+              "type": "string",
+              "value": "={{ $('Upload a document (PDF)').first().json.body.title }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0d72fc9d-2a45-5dd7-b495-ee439226dd90",
+      "name": "Upload result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        860,
+        -180
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "public": true,
+        "mode": "hostedChat",
+        "initialMessages": "Hi, I'm the Ledger & Co help assistant. Ask me about our fees, deadlines, what we need from you, or expenses.",
+        "options": {
+          "title": "Ledger & Co help",
+          "subtitle": "Answers from our client guides, with sources",
+          "loadPreviousSession": "memory"
+        }
+      },
+      "id": "31d1d3f3-25b9-5c77-86af-f83f0bbf87d0",
+      "name": "Client asks a question",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -620,
+        520
+      ],
+      "webhookId": "ledger-assistant"
+    },
+    {
+      "parameters": {
+        "promptType": "auto",
+        "options": {
+          "systemMessage": "=You are the client help assistant for Ledger & Co Chartered Accountants (UK). Today is {{ $now.toFormat('d LLLL yyyy') }}.\n\nRules:\n1. ALWAYS search the firm_knowledge tool before answering a question about fees, deadlines, onboarding, expenses or services. Answer ONLY from what it returns.\n2. After each fact, cite the document title in square brackets, e.g. [Services and fees 2026/27].\n3. If the documents don't cover it, say \"That isn't covered in our client guides\" and offer to pass the question to their client manager. Never fill gaps from general knowledge.\n4. You give general information from the firm's guides, not personal tax advice. If someone asks what THEY should do in their specific situation, give the general rule from the guide and suggest a call with their client manager.\n5. Plain British English, short paragraphs, numbers exactly as written in the documents.",
+          "maxIterations": 6
+        }
+      },
+      "id": "15a31b29-81ac-5c3b-b986-6bd04040c744",
+      "name": "Knowledge assistant",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -300,
+        520
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "d537eabf-d43b-53df-a4f4-53bbf3856eab",
+      "name": "Gemini Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -480,
+        760
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 10
+      },
+      "id": "16ba9f0e-2101-5bae-9bd2-4845ec4a0105",
+      "name": "Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -320,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "memoryKey": {
+          "__rl": true,
+          "mode": "list",
+          "value": "ledger_kb",
+          "cachedResultName": "ledger_kb"
+        },
+        "topK": 5,
+        "includeDocumentMetadata": true,
+        "toolDescription": "Search Ledger & Co's client guides (fees, deadlines, onboarding checklist, expenses, any uploaded documents). Returns the most relevant passages with their document title."
+      },
+      "id": "766d70a6-cd86-5f26-9db0-56b33e662ed8",
+      "name": "firm_knowledge",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        -140,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-001"
+      },
+      "id": "9a201cc9-75bd-5342-a9be-329d46591121",
+      "name": "Gemini embeddings (search)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -140,
+        960
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Index firm guides (run once)": {
+      "main": [
+        [
+          {
+            "node": "Firm documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Firm documents": {
+      "main": [
+        [
+          {
+            "node": "Store chunks + embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Store chunks + embeddings",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load text + title metadata": {
+      "ai_document": [
+        [
+          {
+            "node": "Store chunks + embeddings",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split into ~700-char chunks": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Load text + title metadata",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload a document (PDF)": {
+      "main": [
+        [
+          {
+            "node": "Add PDF to the store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add PDF to the store": {
+      "main": [
+        [
+          {
+            "node": "Upload result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini embeddings (upload)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Add PDF to the store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load PDF + title metadata": {
+      "ai_document": [
+        [
+          {
+            "node": "Add PDF to the store",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split PDF into chunks": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Load PDF + title metadata",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Client asks a question": {
+      "main": [
+        [
+          {
+            "node": "Knowledge assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Knowledge assistant",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Knowledge assistant",
+            "type": "ai_memory",
+            "index": 0
+          },
+          {
+            "node": "Client asks a question",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "firm_knowledge": {
+      "ai_tool": [
+        [
+          {
+            "node": "Knowledge assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini embeddings (search)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "firm_knowledge",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

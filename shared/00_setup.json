@@ -352,6 +352,155 @@
     },
     {
       "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_client_accounts",
+        "columns": {
+          "column": [
+            {
+              "name": "client_email",
+              "type": "string"
+            },
+            {
+              "name": "client_name",
+              "type": "string"
+            },
+            {
+              "name": "pets",
+              "type": "string"
+            },
+            {
+              "name": "balance_gbp",
+              "type": "number"
+            },
+            {
+              "name": "last_invoice",
+              "type": "string"
+            },
+            {
+              "name": "plan",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "217095ab-5bb0-5692-bc5a-01c89ca70be2",
+      "name": "Create sb_client_accounts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1160,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_approvals",
+        "columns": {
+          "column": [
+            {
+              "name": "event_key",
+              "type": "string"
+            },
+            {
+              "name": "from_email",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            },
+            {
+              "name": "risk_reasons",
+              "type": "string"
+            },
+            {
+              "name": "decision",
+              "type": "string"
+            },
+            {
+              "name": "final_reply",
+              "type": "string"
+            },
+            {
+              "name": "approver_note",
+              "type": "string"
+            },
+            {
+              "name": "waited_minutes",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "432c6787-a7ad-505c-87fe-7f54826c8e23",
+      "name": "Create sb_approvals",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_agent_audit",
+        "columns": {
+          "column": [
+            {
+              "name": "session_id",
+              "type": "string"
+            },
+            {
+              "name": "channel",
+              "type": "string"
+            },
+            {
+              "name": "user_message",
+              "type": "string"
+            },
+            {
+              "name": "reply",
+              "type": "string"
+            },
+            {
+              "name": "specialists_used",
+              "type": "string"
+            },
+            {
+              "name": "guardrail",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "624991dd-48b5-5c7b-8e0a-3099b9525214",
+      "name": "Create sb_agent_audit",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1600,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
         "jsCode": "return [\n  ['opening hours', 'Mon, Tue, Thu 8:30-17:00; Wed late clinic 8:30-19:00; Fri 8:30-15:00; closed weekends.'],\n  ['address and parking', '14 Harbour Street, Brighton BN1 2AB. Two free patient spaces behind the building; pay-and-display on Harbour Street.'],\n  ['new patient check-up', 'New patient exam with X-rays is £65 and takes 30 minutes. Please arrive 10 minutes early to fill in a medical history form.'],\n  ['hygienist', 'Hygienist appointments are £58 for 30 minutes. Book as reason \"hygienist\".'],\n  ['emergencies', 'Dental pain or swelling: call 01273 555 010 and we keep same-day emergency slots. Out of hours call NHS 111. Facial swelling with difficulty breathing or swallowing: call 999.'],\n  ['cancellation policy', 'Please give 24 hours notice to cancel or move an appointment. Missed appointments without notice may be charged £25.'],\n  ['payment', 'We take card, Apple Pay and Google Pay. Payment plans available for treatment over £500 (ask reception).'],\n  ['nhs', 'We are a private practice and do not offer NHS treatment.'],\n].map(([topic, answer]) => ({ json: { topic, answer } }));"
       },
       "id": "34091051-b4da-5c82-a52f-a9b96fc78088",
@@ -359,7 +508,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1160,
+        1820,
         0
       ]
     },
@@ -420,7 +569,7 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
-        1380,
+        2040,
         0
       ]
     },
@@ -433,7 +582,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1160,
+        1820,
         240
       ]
     },
@@ -470,8 +619,58 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
-        1380,
+        2040,
         240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  ['sarah.collins@example.com', 'Sarah Collins', 'Biscuit (dog)', 0, 'RV-1041 paid 12 Nov', 'Pet Health Club (monthly)'],\n  ['tom.price@example.com', 'Tom Price', 'Mittens (cat)', 186.40, 'RV-1102 due 30 Nov: dental scale & polish', 'Pay as you go'],\n  ['hannah.lewis@example.com', 'Hannah Lewis', 'Luna (cat)', 42.00, 'RV-1110 due 5 Dec: vaccination', 'Pay as you go'],\n].map(([client_email, client_name, pets, balance_gbp, last_invoice, plan]) => ({ json: { client_email, client_name, pets, balance_gbp, last_invoice, plan } }));"
+      },
+      "id": "c12f828b-b7ed-5229-9795-3fbc355668e5",
+      "name": "Client accounts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_client_accounts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "client_email",
+              "condition": "eq",
+              "keyValue": "={{ $json.client_email }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "a30cb7e0-d166-5e73-b9e7-eae2160e42d9",
+      "name": "Seed client accounts (upsert by email)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2040,
+        480
       ]
     }
   ],
@@ -546,12 +745,61 @@
       "main": [
         [
           {
+            "node": "Create sb_client_accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_client_accounts": {
+      "main": [
+        [
+          {
+            "node": "Create sb_approvals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_approvals": {
+      "main": [
+        [
+          {
+            "node": "Create sb_agent_audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_agent_audit": {
+      "main": [
+        [
+          {
+            "node": "Client accounts",
+            "type": "main",
+            "index": 0
+          },
+          {
             "node": "FAQ rows",
             "type": "main",
             "index": 0
           },
           {
             "node": "Past appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Client accounts": {
+      "main": [
+        [
+          {
+            "node": "Seed client accounts (upsert by email)",
             "type": "main",
             "index": 0
           }

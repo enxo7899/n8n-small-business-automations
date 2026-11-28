@@ -123,7 +123,7 @@
           },
           "conditions": [
             {
-              "id": "79e22004-7a39-4e6f-a0c7-5fbaa2986498",
+              "id": "e0696a1f-3c1d-4ebb-9053-4e22f89e1834",
               "leftValue": "={{ $json.booking_ref }}",
               "rightValue": "",
               "operator": {
@@ -252,7 +252,7 @@
           },
           "conditions": [
             {
-              "id": "9fda567c-104b-4428-91a5-711ad75ed960",
+              "id": "02f0b215-3b05-4da3-be87-4dcd5d4134c1",
               "leftValue": "={{ $json.ok }}",
               "rightValue": "",
               "operator": {

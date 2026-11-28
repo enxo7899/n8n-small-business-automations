@@ -1,0 +1,1376 @@
+{
+  "id": "sbDemo6HumanLoop",
+  "name": "Demo 6 · Dental practice: AI drafts, manager approves (human in the loop)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 6 · BrightSmile Dental: AI drafts, a human approves\nEvery patient email gets an AI-classified category, a risk call and a draft reply grounded in the practice FAQ. **Code decides** what may go out without a person:\n- Low-risk (booking questions, opening hours, thanks) → sent automatically, once\n- Complaints, refunds, clinical questions, legal words, money → **paused**. The practice manager gets a link to an approval form with the draft pre-filled: approve, edit, or 'I'll handle it'.\n- No decision in 24h → escalated to the practice owner.\n\nEvery decision is logged with who/what/when and how long it waited (`sb_approvals`).",
+        "height": 300,
+        "width": 640
+      },
+      "id": "e2202a1e-d750-551f-827a-56a531ebeed3",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -600
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dental-inbox",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "90eb9951-9893-5a63-9a68-532ffac21727",
+      "name": "Patient email in",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -680,
+        80
+      ],
+      "webhookId": "brightsmile-inbox"
+    },
+    {
+      "parameters": {
+        "jsCode": "function fnv(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(36).toUpperCase().padStart(7, '0');\n}\n\nconst b = $input.first().json.body || {};\nconst s = v => (v === undefined || v === null) ? '' : String(v).trim();\nif (!s(b.from_email) || !s(b.message)) throw new Error('Need from_email and message');\nconst event_key = s(b.message_id) ? 'msg:' + s(b.message_id) : 'h:' + fnv(s(b.from_email).toLowerCase() + '|' + s(b.message));\nreturn [{ json: { event_key, from_name: s(b.from_name), from_email: s(b.from_email).toLowerCase(), subject: s(b.subject), message: s(b.message), received_at: $now.toISO() } }];"
+      },
+      "id": "3e62d7ea-27cd-5c72-a362-981ce4c751b4",
+      "name": "Normalise + event key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -460,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_approvals"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "event_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.event_key }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "2bd07e61-9db1-5a06-bb18-4a9141795a91",
+      "name": "Seen before?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -240,
+        80
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "99c81788-af79-4435-a288-7fadcdf76a57",
+              "leftValue": "={{ $json.event_key }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dc5c9d57-6c74-5199-b2f5-2607998a9843",
+      "name": "Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -20,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'duplicate_ignored', decision: $json.decision } }}",
+        "options": {}
+      },
+      "id": "30b84233-e701-5c1b-9fea-3d95b4b82ac6",
+      "name": "Reply: already handled",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        200,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_clinic_faq"
+        },
+        "returnAll": true
+      },
+      "id": "ad615f49-3c56-5a6d-b1dc-6795be279745",
+      "name": "Practice FAQ",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        200,
+        80
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "text": "=PRACTICE FAQ (the only facts you may use):\n{{ $input.all().map(i => '- ' + i.json.topic + ': ' + i.json.answer).join('\\n') }}\n\nPATIENT EMAIL\nFrom: {{ $('Normalise + event key').item.json.from_name }} <{{ $('Normalise + event key').item.json.from_email }}>\nSubject: {{ $('Normalise + event key').item.json.subject }}\n\n{{ $('Normalise + event key').item.json.message }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"category\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"booking_or_change\",\n        \"practice_info\",\n        \"billing_question\",\n        \"complaint\",\n        \"refund_request\",\n        \"clinical_question\",\n        \"compliment\",\n        \"other\"\n      ]\n    },\n    \"risk\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"low\",\n        \"high\"\n      ]\n    },\n    \"risk_reasons\": {\n      \"type\": \"string\",\n      \"description\": \"why a human should or need not check this, one sentence\"\n    },\n    \"draft_reply\": {\n      \"type\": \"string\",\n      \"description\": \"the reply email body, signed 'BrightSmile Dental reception'\"\n    }\n  },\n  \"required\": [\n    \"category\",\n    \"risk\",\n    \"risk_reasons\",\n    \"draft_reply\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You work on reception at BrightSmile Dental, a private UK practice. Classify the email and draft a reply. Use only facts from the practice FAQ; never invent prices, availability or clinical advice. For complaints: acknowledge, apologise for the experience without admitting fault, and say the practice manager will call within one working day. For clinical questions: no advice; offer an appointment and give the emergency line. Keep replies under 120 words, warm and professional, British English."
+        }
+      },
+      "id": "972325e5-771c-5c7f-90e0-f1aa1e6b464d",
+      "name": "AI: classify + draft reply",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        420,
+        80
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "2a06538c-ea34-5b59-aebe-d2d709395c8a",
+      "name": "Gemini Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        420,
+        300
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The model suggests; this policy decides. Anything sensitive waits for a person.\nconst e = $('Normalise + event key').first().json;\nconst ai = $input.first().json.output || {};\nconst ALWAYS_HUMAN = ['complaint', 'refund_request', 'clinical_question'];\nconst SENSITIVE = /(refund|compensation|solicitor|lawyer|legal|GDC|ombudsman|complain|negligen|pain|bleed|swell|infection|£\\s?\\d+(?:\\.\\d+)?)/i;\nconst reasons = [];\nif (ALWAYS_HUMAN.includes(ai.category)) reasons.push(`category is ${ai.category}`);\nif (ai.risk === 'high') reasons.push(`AI flagged: ${ai.risk_reasons}`);\nconst hit = e.message.match(SENSITIVE); if (hit) reasons.push(`mentions \"${hit[0]}\"`);\nreturn [{ json: { ...e, ...ai, needs_approval: reasons.length > 0, policy_reasons: reasons.join('; ') || 'routine' } }];"
+      },
+      "id": "6e0b581f-5e41-544b-8a90-b5b94decc7c3",
+      "name": "Apply approval policy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "38f0d0b1-3b82-4a5d-8c4b-f3bfc94741ee",
+              "leftValue": "={{ $json.needs_approval }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e0abf9b8-bc82-53d4-a594-03b68127dc1f",
+      "name": "Needs a human?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'reply:' + $('Apply approval policy').item.json.event_key }}",
+            "channel": "email",
+            "to": "={{ $('Apply approval policy').item.json.from_email }}",
+            "subject": "=Re: {{ $('Apply approval policy').item.json.subject || 'your message' }}",
+            "body": "={{ $('Apply approval policy').item.json.draft_reply }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "a9a4968e-b2c3-5ace-b753-b39aef58efa5",
+      "name": "Send reply (auto, once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1180,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_approvals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "event_key": "={{ $('Apply approval policy').item.json.event_key }}",
+            "from_email": "={{ $('Apply approval policy').item.json.from_email }}",
+            "category": "={{ $('Apply approval policy').item.json.category }}",
+            "risk_reasons": "={{ $('Apply approval policy').item.json.policy_reasons }}",
+            "decision": "auto_sent",
+            "final_reply": "={{ $('Apply approval policy').item.json.draft_reply }}",
+            "approver_note": "",
+            "waited_minutes": 0
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "event_key",
+              "displayName": "event_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "from_email",
+              "displayName": "from_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "risk_reasons",
+              "displayName": "risk_reasons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "decision",
+              "displayName": "decision",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "final_reply",
+              "displayName": "final_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "approver_note",
+              "displayName": "approver_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "waited_minutes",
+              "displayName": "waited_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "8ab44cad-c819-57a1-9ad8-6610dc8d078c",
+      "name": "Log: auto-sent",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1400,
+        320
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'auto_sent', category: $('Apply approval policy').item.json.category, reply: $('Apply approval policy').item.json.draft_reply } }}",
+        "options": {}
+      },
+      "id": "276ec307-f637-5977-81c7-9e884aac3c0c",
+      "name": "Reply: auto-sent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1620,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'awaiting_approval', category: $json.category, why: $json.policy_reasons, approval_form: $execution.resumeFormUrl } }}",
+        "options": {}
+      },
+      "id": "bb538fd8-64ef-5a53-8a03-167fc8616fb7",
+      "name": "Reply: waiting for approval",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1180,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'approval:' + $('Apply approval policy').item.json.event_key }}",
+            "channel": "email",
+            "to": "practice.manager@brightsmile.example",
+            "subject": "=Approve reply? {{ $('Apply approval policy').item.json.category }} from {{ $('Apply approval policy').item.json.from_name }}",
+            "body": "={{ $('Apply approval policy').item.json.from_name }} wrote:\n\n{{ $('Apply approval policy').item.json.message }}\n\nWhy this needs you: {{ $('Apply approval policy').item.json.policy_reasons }}\n\nReview, edit and approve the drafted reply here:\n{{ $execution.resumeFormUrl }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "1b60fd63-0247-5718-b988-e63d61397ca1",
+      "name": "Ask practice manager",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1400,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "formTitle": "=Reply to {{ $('Apply approval policy').item.json.from_name }}",
+        "formDescription": "=Category: {{ $('Apply approval policy').item.json.category }}. Why you're seeing this: {{ $('Apply approval policy').item.json.policy_reasons }}.\n\nPatient wrote: \"{{ $('Apply approval policy').item.json.message }}\"",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve as written"
+                  },
+                  {
+                    "option": "Send my edited version"
+                  },
+                  {
+                    "option": "Don't send, I'll handle it"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Reply",
+              "fieldType": "textarea",
+              "defaultValue": "={{ $('Apply approval policy').item.json.draft_reply }}"
+            },
+            {
+              "fieldLabel": "Note for the file",
+              "fieldType": "text"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 24,
+        "resumeUnit": "hours"
+      },
+      "id": "9dd3b3d7-5fe4-5c2c-bf82-ea20cf9e842c",
+      "name": "Wait for manager's decision (24h max)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1620,
+        -120
+      ],
+      "webhookId": "brightsmile-approval"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c0f81bde-7219-4298-a67f-2e6ee591176b",
+                    "leftValue": "={{ $json.Decision }}",
+                    "rightValue": "Approve as written",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Approved"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4af39892-db00-4ffd-b31a-92f88a5c1d21",
+                    "leftValue": "={{ $json.Decision }}",
+                    "rightValue": "Send my edited version",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Edited"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "46f3bd88-b386-42a8-80b7-cb9f443bbde4",
+                    "leftValue": "={{ $json.Decision }}",
+                    "rightValue": "Don't send, I'll handle it",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Manager handles"
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "No answer in 24h"
+        }
+      },
+      "id": "37932f5e-4acf-5b8c-9810-ee487b0030ab",
+      "name": "Route decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1840,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "final_reply",
+              "name": "final_reply",
+              "type": "string",
+              "value": "={{ $('Wait for manager\\'s decision (24h max)').item.json.Decision === 'Send my edited version' ? $('Wait for manager\\'s decision (24h max)').item.json.Reply : $('Apply approval policy').item.json.draft_reply }}"
+            },
+            {
+              "id": "decision",
+              "name": "decision",
+              "type": "string",
+              "value": "={{ $('Wait for manager\\'s decision (24h max)').item.json.Decision === 'Send my edited version' ? 'edited_and_sent' : 'approved_and_sent' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f2cdf903-bb7b-5d13-8597-dad1a378397d",
+      "name": "Final text",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2080,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'reply:' + $('Apply approval policy').item.json.event_key }}",
+            "channel": "email",
+            "to": "={{ $('Apply approval policy').item.json.from_email }}",
+            "subject": "=Re: {{ $('Apply approval policy').item.json.subject || 'your message' }}",
+            "body": "={{ $json.final_reply }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "19bfd3cd-46c0-5ed1-9145-389923bdfdd9",
+      "name": "Send approved reply (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2300,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "final_reply",
+              "name": "final_reply",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "decision",
+              "name": "decision",
+              "type": "string",
+              "value": "manager_handling"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2c02e0b9-6730-5fbc-a779-7ede57ea404d",
+      "name": "Manager handles it",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2080,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'escalate:' + $('Apply approval policy').item.json.event_key }}",
+            "channel": "email",
+            "to": "owner@brightsmile.example",
+            "subject": "=No decision in 24h: {{ $('Apply approval policy').item.json.category }} from {{ $('Apply approval policy').item.json.from_name }}",
+            "body": "=This {{ $('Apply approval policy').item.json.category }} from {{ $('Apply approval policy').item.json.from_name }} <{{ $('Apply approval policy').item.json.from_email }}> has had no reply for 24 hours.\n\nThey wrote:\n{{ $('Apply approval policy').item.json.message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "287fe5ba-b6ee-5577-871e-e43a2fd4aec5",
+      "name": "Escalate to practice owner",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2080,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "final_reply",
+              "name": "final_reply",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "decision",
+              "name": "decision",
+              "type": "string",
+              "value": "escalated_no_answer"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4be83b42-f462-5d23-ad19-0d516e0e86c4",
+      "name": "Mark escalated",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2300,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_approvals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "event_key": "={{ $('Apply approval policy').item.json.event_key }}",
+            "from_email": "={{ $('Apply approval policy').item.json.from_email }}",
+            "category": "={{ $('Apply approval policy').item.json.category }}",
+            "risk_reasons": "={{ $('Apply approval policy').item.json.policy_reasons }}",
+            "decision": "={{ $('Final text').isExecuted ? $('Final text').item.json.decision : ($('Manager handles it').isExecuted ? 'manager_handling' : 'escalated_no_answer') }}",
+            "final_reply": "={{ $('Final text').isExecuted ? $('Final text').item.json.final_reply : '' }}",
+            "approver_note": "={{ $('Wait for manager\\'s decision (24h max)').item.json['Note for the file'] || '' }}",
+            "waited_minutes": "={{ Math.round(($now.toMillis() - DateTime.fromISO($('Normalise + event key').item.json.received_at || $execution.startedAt || $now.toISO()).toMillis()) / 60000) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "event_key",
+              "displayName": "event_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "from_email",
+              "displayName": "from_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "risk_reasons",
+              "displayName": "risk_reasons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "decision",
+              "displayName": "decision",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "final_reply",
+              "displayName": "final_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "approver_note",
+              "displayName": "approver_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "waited_minutes",
+              "displayName": "waited_minutes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "0c5c220e-ee43-5ced-b802-f88c56d73273",
+      "name": "Log decision",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2540,
+        -120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Gemini Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: classify + draft reply",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Patient email in": {
+      "main": [
+        [
+          {
+            "node": "Normalise + event key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise + event key": {
+      "main": [
+        [
+          {
+            "node": "Seen before?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seen before?": {
+      "main": [
+        [
+          {
+            "node": "Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Reply: already handled",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Practice FAQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Practice FAQ": {
+      "main": [
+        [
+          {
+            "node": "AI: classify + draft reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: classify + draft reply": {
+      "main": [
+        [
+          {
+            "node": "Apply approval policy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply approval policy": {
+      "main": [
+        [
+          {
+            "node": "Needs a human?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs a human?": {
+      "main": [
+        [
+          {
+            "node": "Reply: waiting for approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send reply (auto, once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reply (auto, once)": {
+      "main": [
+        [
+          {
+            "node": "Log: auto-sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log: auto-sent": {
+      "main": [
+        [
+          {
+            "node": "Reply: auto-sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply: waiting for approval": {
+      "main": [
+        [
+          {
+            "node": "Ask practice manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask practice manager": {
+      "main": [
+        [
+          {
+            "node": "Wait for manager's decision (24h max)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for manager's decision (24h max)": {
+      "main": [
+        [
+          {
+            "node": "Route decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route decision": {
+      "main": [
+        [
+          {
+            "node": "Final text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Manager handles it",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalate to practice owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final text": {
+      "main": [
+        [
+          {
+            "node": "Send approved reply (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send approved reply (once)": {
+      "main": [
+        [
+          {
+            "node": "Log decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manager handles it": {
+      "main": [
+        [
+          {
+            "node": "Log decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate to practice owner": {
+      "main": [
+        [
+          {
+            "node": "Mark escalated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark escalated": {
+      "main": [
+        [
+          {
+            "node": "Log decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

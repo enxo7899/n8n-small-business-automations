@@ -1,8 +1,8 @@
 # n8n automations for small service businesses
 
-Four working n8n workflows for the kind of clients who run on phones, inboxes and spreadsheets: **vet clinics, dental practices and accounting firms**. Each one uses AI where judgement is needed and plain code where rules matter, and each one is built to be safe to re-run.
+Seven working n8n workflows for the kind of clients who run on phones, inboxes and spreadsheets: **vet clinics, dental practices and accounting firms**. Each one uses AI where judgement is needed and plain code where rules matter, and each one is built to be safe to re-run.
 
-Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current AI nodes (AI Agent v3.1, Information Extractor, Basic LLM Chain, Workflow tools, Data tables).
+Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current AI nodes (AI Agent v3.1, Information Extractor, Basic LLM Chain, AI Agent tool, Guardrails, Vector stores, Workflow tools, Data tables).
 
 | # | Demo | Client type | What it shows |
 |---|------|-------------|---------------|
@@ -10,6 +10,14 @@ Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current A
 | 2 | [AI receptionist agent](demos/02-dental-ai-receptionist/) | Dental practice | AI Agent + memory + 4 tools, booking only through a validated sub-workflow, confirm-before-write |
 | 3 | [Invoice intake → validated ledger rows](demos/03-accountant-invoice-intake/) | Accounting firm | PDF → typed fields, maths/VAT checks in code, duplicate-invoice detection, review queue |
 | 4 | [No-show rebooking + review requests](demos/04-noshow-and-review-followups/) | Vet + dental | Scheduled job, AI-written messages from facts only, send-once guarantees |
+
+**Advanced**
+
+| # | Demo | Client type | What it shows |
+|---|------|-------------|---------------|
+| 5 | [RAG knowledge assistant](demos/05-rag-knowledge-assistant/) | Accounting firm | Vector store + embeddings, cited answers, "not covered" instead of guessing, PDF upload indexed live |
+| 6 | [AI drafts, a human approves](demos/06-human-in-the-loop-replies/) | Dental practice | Code-enforced approval policy, Wait-node approval form (approve / edit / take over), 24h escalation, decision log |
+| 7 | [Multi-agent front desk](demos/07-multi-agent-frontdesk/) | Vet clinic | Guardrails, supervisor + 3 specialist agents with their own tools, WhatsApp + web on one webhook, audit log |
 
 ## How every workflow is built
 
@@ -46,7 +54,7 @@ inbound (webhook / chat / schedule)
 ## Run it yourself (about 10 minutes)
 
 1. n8n 2.x (cloud or self-hosted). Import every file in [`shared/`](shared/) first, then the `workflow.json` in each demo folder (**Workflows → Import from file**).
-2. Open `00 · Setup` and click **Execute workflow**. It creates the six data tables and seeds the dental FAQ and some past appointments.
+2. Open `00 · Setup` and click **Execute workflow**. It creates the data tables and seeds the dental FAQ and some past appointments.
 3. Add a **Google Gemini** credential (free key from [AI Studio](https://aistudio.google.com/apikey)) and select it on the model nodes. The demos use `gemini-3.5-flash-lite` because the free tier of the bigger Flash model allows only 20 requests a day. Any chat model works: swap the Gemini node for Anthropic (Claude) or OpenAI.
 4. On the *Execute workflow* / *tool* nodes, re-select the sub-workflows from the list if n8n gave them new IDs on import.
 5. Publish the shared workflows, then the demos. Each demo README has copy-paste test requests.

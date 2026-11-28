@@ -4,7 +4,7 @@ Import these before the demos. Every demo calls them, so the rules live in one p
 
 | Workflow | Purpose |
 |---|---|
-| [00_setup.json](00_setup.json) | Run once: creates the six data tables (skips existing) and seeds the dental FAQ + some past appointments. |
+| [00_setup.json](00_setup.json) | Run once: creates the data tables (skips existing) and seeds the dental FAQ, some past appointments and the vet client accounts used by Demo 7. |
 | [01_error_handler.json](01_error_handler.json) | Set as **Settings → Error workflow** on every workflow. Logs to `sb_error_log` (workflow, node, message, execution link) and alerts on-call once per failed execution. |
 | [02_send_message_once.json](02_send_message_once.json) | The only way anything is sent. Keyed outbox: a repeated key is skipped. `live_send=false` writes to `sb_outbox` instead of emailing. |
 | [03_check_availability.json](03_check_availability.json) | Free 30-min slots for a clinic + date (opening hours per clinic, past slots removed). |

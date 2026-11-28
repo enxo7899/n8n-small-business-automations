@@ -153,7 +153,7 @@
           },
           "conditions": [
             {
-              "id": "488227ac-27e6-4113-93b5-442c34fbed5e",
+              "id": "6a3db1b6-f6f0-4d29-81df-cb4b9adc0677",
               "leftValue": "={{ $json.dedupe_key }}",
               "rightValue": "",
               "operator": {
@@ -403,7 +403,7 @@
           },
           "conditions": [
             {
-              "id": "33070124-0f3a-4843-907c-c3574a8256d9",
+              "id": "acd8296b-c1cc-419b-b484-26c6a2a0f382",
               "leftValue": "={{ $('Validate + dedupe key').item.json.status }}",
               "rightValue": "needs_review",
               "operator": {
