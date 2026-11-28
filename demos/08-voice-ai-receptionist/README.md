@@ -47,4 +47,4 @@ curl -X POST $N8N/webhook/riverside-voice -H 'content-type: application/json' -d
 To connect a real phone line: create a Vapi assistant or phone number, set its Server URL to `https://YOUR-N8N/webhook/riverside-voice`, and add the tools from [`vapi_assistant_example.json`](vapi_assistant_example.json).
 
 ## Going live
-A real number (Vapi/Twilio, about £0.10 per minute all-in), the SMS channel on the send-once workflow, the caller table synced from the practice system, and an eval set of recorded calls (see Demo 11) before every prompt change.
+A real number through Vapi or Twilio (typically around 10-20p a minute all-in, depending on the voice and model providers), the SMS channel on the send-once workflow, the caller table synced from the practice system, and an eval set of recorded calls (see Demo 11) before every prompt change.
