@@ -1,8 +1,8 @@
 # n8n automations for small service businesses
 
-Seven working n8n workflows for the kind of clients who run on phones, inboxes and spreadsheets: **vet clinics, dental practices and accounting firms**. Each one uses AI where judgement is needed and plain code where rules matter, and each one is built to be safe to re-run.
+Eleven working n8n workflows for the kind of clients who run on phones, inboxes and spreadsheets: **vet clinics, dental practices and accounting firms**. Each one uses AI where judgement is needed and plain code where rules matter, and each one is built to be safe to re-run.
 
-Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current AI nodes (AI Agent v3.1, Information Extractor, Basic LLM Chain, AI Agent tool, Guardrails, Vector stores, Workflow tools, Data tables).
+Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current AI nodes (AI Agent v3.1, Information Extractor, Basic LLM Chain, AI Agent tool, Guardrails, Vector stores, MCP Server Trigger + MCP Client, Evaluations, Workflow tools, Data tables).
 
 | # | Demo | Client type | What it shows |
 |---|------|-------------|---------------|
@@ -18,6 +18,15 @@ Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current A
 | 5 | [RAG knowledge assistant](demos/05-rag-knowledge-assistant/) | Accounting firm | Vector store + embeddings, cited answers, "not covered" instead of guessing, PDF upload indexed live |
 | 6 | [AI drafts, a human approves](demos/06-human-in-the-loop-replies/) | Dental practice | Code-enforced approval policy, Wait-node approval form (approve / edit / take over), 24h escalation, decision log |
 | 7 | [Multi-agent front desk](demos/07-multi-agent-frontdesk/) | Vet clinic | Guardrails, supervisor + 3 specialist agents with their own tools, WhatsApp + web on one webhook, audit log |
+
+**Showpieces**
+
+| # | Demo | Client type | What it shows |
+|---|------|-------------|---------------|
+| 8 | [Voice AI receptionist backend](demos/08-voice-ai-receptionist/) | Vet clinic | n8n as the brain of a phone agent (Vapi): caller-ID personalisation, parallel tool calls, red-flag triage in code, after-call AI record + SMS + alerts |
+| 9 | [The practice as an MCP server](demos/09-practice-mcp-server/) | Dental practice | MCP Server Trigger with token auth and 7 guarded tools, usable from Claude/ChatGPT; plus an n8n copilot using the MCP Client |
+| 10 | [Bank reconciliation + chasing](demos/10-bank-reconciliation-and-chasing/) | Accounting firm | 4-pass deterministic matching, AI only for leftovers with confidence, idempotent statement import, tone-by-rules chase emails, report |
+| 11 | [AI quality lab (evaluations)](demos/11-ai-quality-lab/) | Any | n8n Evaluations against the live Demo 7 agent: routing, facts, no-leak and safety metrics plus an AI judge, compared run to run |
 
 ## How every workflow is built
 

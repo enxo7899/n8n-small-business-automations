@@ -1,0 +1,1064 @@
+{
+  "id": "sbDemo10BankRec0",
+  "name": "Demo 10 · Accounting firm: bank reconciliation + automatic client chasing",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 10 · Ledger & Co: bank reconciliation + automatic chasing\nUpload a client's bank statement (CSV) → every line is matched, explained and filed, and overdue customers get a chase email, all in one run.\n\n1. **Code matches the money** in 4 auditable passes: invoice number + amount, customer name + amount, one payment covering several invoices, part payments.\n2. **AI only handles leftovers**: suggests a nominal code + VAT treatment for each expense and explains unknown receipts, with a confidence level. Low confidence → flagged for the accountant.\n3. Invoices are updated (paid / part paid). Lines are keyed, so re-uploading the same statement changes nothing.\n4. Still-overdue customers get **one** chase email per week; the tone is set by days overdue in code.\n5. The accountant gets a reconciliation report.",
+        "height": 340,
+        "width": 760
+      },
+      "id": "cee43342-1e83-57d9-8d97-94d6b26bd0f0",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -940,
+        -720
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5f903b50-ef2e-58c5-81fd-f6638d414155",
+      "name": "Run with sample statement",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -920,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const csv = `Date,Description,Amount,Balance\n2026-11-03,FPS BRIGHTON ROWING CLUB REF HC-1041,420.00,8420.00\n2026-11-04,BOOKER WHOLESALE BRIGHTON,-612.40,7807.60\n2026-11-06,BGC SALTDEAN PRIMARY SCH INV 1042,1260.00,9067.60\n2026-11-07,HMRC VAT,-2318.00,6749.60\n2026-11-10,BT GROUP PLC DD,-54.99,6694.61\n2026-11-12,FPS KEMPTOWN DENTAL,593.50,7288.11\n2026-11-14,AMZNMKTPLACE*2K4LP,-89.97,7198.14\n2026-11-15,SQUARE PAYMENTS FEES,-42.18,7155.96\n2026-11-18,FPS LANES HOTEL LTD PART PAYMENT,1000.00,8155.96\n2026-11-19,FPS HOVE YOGA,185.00,8340.96\n2026-11-20,SQUARE PAYMENTS PAYOUT,3412.60,11753.56\n2026-11-21,FPS J SMITH,150.00,11903.56\n2026-11-24,TFL TRAVEL CH,-12.80,11890.76\n2026-11-25,DIRECTOR LOAN K MORGAN,-500.00,11390.76\n`;\nconst [head, ...rows] = csv.trim().split('\\n');\nconst cols = head.split(',');\nreturn rows.map(r => { const v = r.split(','); return { json: Object.fromEntries(cols.map((c, i) => [c, v[i]])) }; });"
+      },
+      "id": "59e94869-c287-593c-9ece-98517c172ecf",
+      "name": "Sample statement (Harbour Cafe, Nov)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -700,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ledger-bank-rec",
+        "responseMode": "lastNode",
+        "options": {
+          "binaryPropertyName": "statement"
+        }
+      },
+      "id": "81a5100d-f16a-5e5f-a68c-ad8dee211113",
+      "name": "Upload statement (CSV)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -920,
+        -40
+      ],
+      "webhookId": "ledger-bank-rec"
+    },
+    {
+      "parameters": {
+        "operation": "csv",
+        "binaryPropertyName": "statement0",
+        "options": {
+          "headerRow": true
+        }
+      },
+      "id": "36fba2a2-f5a0-5503-85be-e175c54c47ad",
+      "name": "Read CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -700,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function fnv(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(36).toUpperCase().padStart(7, '0');\n}\n\nlet firm = 'Harbour Cafe Ltd';\ntry { firm = $('Upload statement (CSV)').first().json.body.client_firm || firm; } catch (e) {}\nreturn $input.all().map(i => {\n  const r = i.json, date = String(r.Date || r.date).trim(), description = String(r.Description || r.description).trim().toUpperCase();\n  const amount = Number(String(r.Amount || r.amount).replace(/[£,]/g, ''));\n  return { json: { client_firm: firm, date, description, amount, line_id: 'BL-' + fnv([firm, date, description, amount.toFixed(2), r.Balance || ''].join('|')) } };\n});"
+      },
+      "id": "a0a47def-ab47-54ee-ad50-7d5ecca56a7c",
+      "name": "Normalise lines",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_bank_lines"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "client_firm",
+              "condition": "eq",
+              "keyValue": "={{ $json.client_firm }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "0f45e934-e775-5d10-b7d0-a34659ec8ebb",
+      "name": "Lines already reconciled",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -260,
+        -140
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_sales_invoices"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "client_firm",
+              "condition": "eq",
+              "keyValue": "={{ $('Normalise lines').first().json.client_firm }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "neq",
+              "keyValue": "paid"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "67a2633c-9f8d-5333-a8cc-7fe8aa1b11ab",
+      "name": "Open invoices",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -40,
+        -140
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "function fnv(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(36).toUpperCase().padStart(7, '0');\n}\n\n// Four deterministic passes. Money is matched by rules you can audit; only leftovers go to the AI.\nconst firm = $('Normalise lines').first().json.client_firm;\nconst lines = $('Normalise lines').all().map(i => i.json);\nconst seen = new Set($('Lines already reconciled').all().map(i => i.json.line_id).filter(Boolean));\nconst fresh = lines.filter(l => !seen.has(l.line_id));\nconst inv = $('Open invoices').all().map(i => i.json).filter(i => i.invoice_no)\n  .map(i => ({ ...i, balance: +(i.amount - (i.amount_paid || 0)).toFixed(2) }));\nconst norm = s => String(s).toLowerCase().replace(/\\b(fps|bgc|ref|inv|ltd|limited|plc|sch|school|the|part|payment|dd)\\b/g, ' ')\n  .replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/).filter(w => w.length > 2);\nconst sim = (a, b) => { const A = new Set(norm(a)), B = new Set(norm(b)); if (!A.size || !B.size) return 0;\n  let n = 0; A.forEach(w => { if ([...B].some(x => x.startsWith(w) || w.startsWith(x))) n++; }); return n / Math.min(A.size, B.size); };\nconst eq = (a, b) => Math.abs(a - b) < 0.005;\nconst results = [], updates = {};\nconst pay = (i, amt) => { i.balance = +(i.balance - amt).toFixed(2); updates[i.invoice_no] = i; };\nfor (const l of fresh) {\n  if (l.amount < 0) { results.push({ ...l, match_type: 'expense', invoices: '' }); continue; }\n  const open = inv.filter(i => i.balance > 0);\n  // 1. invoice number in the reference + exact amount\n  let hit = open.find(i => (l.description.includes(i.invoice_no) || l.description.includes(' ' + i.invoice_no.split('-')[1])) && eq(i.balance, l.amount));\n  if (hit) { pay(hit, l.amount); results.push({ ...l, match_type: 'exact_reference', invoices: hit.invoice_no, confidence: 'high' }); continue; }\n  const byName = open.filter(i => sim(l.description, i.customer) >= 0.5).sort((a, b) => a.due.localeCompare(b.due));\n  // 2. same customer + exact amount\n  hit = byName.find(i => eq(i.balance, l.amount));\n  if (hit) { pay(hit, l.amount); results.push({ ...l, match_type: 'name_and_amount', invoices: hit.invoice_no, confidence: 'high' }); continue; }\n  // 3. one payment settling 2-3 invoices of the same customer\n  let combo = null;\n  for (let a = 0; a < byName.length && !combo; a++) for (let b = a + 1; b < byName.length && !combo; b++) {\n    if (eq(byName[a].balance + byName[b].balance, l.amount)) combo = [byName[a], byName[b]];\n    for (let c = b + 1; c < byName.length && !combo; c++) if (eq(byName[a].balance + byName[b].balance + byName[c].balance, l.amount)) combo = [byName[a], byName[b], byName[c]];\n  }\n  if (combo) { combo.forEach(i => pay(i, i.balance)); results.push({ ...l, match_type: 'combined_payment', invoices: combo.map(i => i.invoice_no).join(' + '), confidence: 'high' }); continue; }\n  // 4. part payment against the oldest invoice of that customer\n  if (byName.length && l.amount < byName[0].balance) { pay(byName[0], l.amount);\n    results.push({ ...l, match_type: 'part_payment', invoices: byName[0].invoice_no, confidence: 'medium', note: `£${byName[0].balance.toFixed(2)} still outstanding` }); continue; }\n  results.push({ ...l, match_type: 'unmatched_receipt', invoices: '' });\n}\nconst invoice_updates = Object.values(updates).map(i => ({ invoice_no: i.invoice_no,\n  amount_paid: +(i.amount - i.balance).toFixed(2), status: i.balance <= 0.005 ? 'paid' : 'part_paid' }));\nreturn [{ json: { client_firm: firm, total_lines: lines.length, already_done: lines.length - fresh.length,\n  results, invoice_updates, for_ai: results.filter(r => r.match_type === 'expense' || r.match_type === 'unmatched_receipt') } }];"
+      },
+      "id": "a40a1363-7598-52f5-8ccf-4dbe0b2fc8dc",
+      "name": "Match payments (4 passes, code)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        180,
+        -140
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9d660162-602b-46aa-b181-b696932d6c18",
+              "leftValue": "={{ $json.results.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e625e66c-783e-58e8-9532-024ad9676b5d",
+      "name": "Anything new?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        400,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "status",
+              "name": "status",
+              "type": "string",
+              "value": "already_reconciled"
+            },
+            {
+              "id": "lines",
+              "name": "lines",
+              "type": "number",
+              "value": "={{ $json.total_lines }}"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "type": "string",
+              "value": "Every line on this statement was reconciled before. Nothing changed."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8a8a8176-02cc-5bc5-abc3-13551b0ed968",
+      "name": "Already reconciled",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        620,
+        -340
+      ]
+    },
+    {
+      "parameters": {
+        "text": "=CLIENT: {{ $json.client_firm }} (a cafe; VAT registered, standard UK chart of accounts)\nBANK LINES THAT CODE COULD NOT MATCH TO AN INVOICE:\n{{ $json.for_ai.map(l => l.line_id + ' | ' + l.date + ' | ' + l.description + ' | ' + l.amount.toFixed(2)).join('\\n') }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"lines\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"line_id\": {\n            \"type\": \"string\"\n          },\n          \"category\": {\n            \"type\": \"string\",\n            \"description\": \"nominal account, e.g. 'Cost of sales - food & drink', 'Telephone & internet', 'VAT payment (HMRC)', 'Card takings (Square)', 'Bank & card fees', 'Travel', 'Office supplies', 'Director's loan account', 'Unidentified receipt'\"\n          },\n          \"vat\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"standard 20%\",\n              \"zero/exempt\",\n              \"outside scope\",\n              \"check receipt\"\n            ]\n          },\n          \"confidence\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"high\",\n              \"medium\",\n              \"low\"\n            ]\n          },\n          \"note\": {\n            \"type\": \"string\",\n            \"description\": \"one short sentence for the accountant\"\n          }\n        },\n        \"required\": [\n          \"line_id\",\n          \"category\",\n          \"vat\",\n          \"confidence\",\n          \"note\"\n        ]\n      }\n    }\n  },\n  \"required\": [\n    \"lines\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You are a UK bookkeeper. Suggest the nominal account and VAT treatment for each bank line. Use 'low' confidence whenever you are guessing (e.g. personal names, director transfers, marketplace purchases without a receipt). Return every line_id exactly once."
+        }
+      },
+      "id": "b883a70a-5d0b-53ea-a63c-052c60d24710",
+      "name": "AI: categorise leftovers",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        620,
+        -140
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "c2c713dd-c0ce-5eed-bbc0-04ffda429d20",
+      "name": "Gemini Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        620,
+        80
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $('Match payments (4 passes, code)').first().json;\nconst ai = Object.fromEntries((($input.first().json.output || {}).lines || []).map(l => [l.line_id, l]));\nreturn m.results.map(r => {\n  const a = ai[r.line_id] || {};\n  const isInv = !['expense', 'unmatched_receipt'].includes(r.match_type);\n  return { json: { line_id: r.line_id, client_firm: m.client_firm, date: r.date, description: r.description, amount: r.amount,\n    match_type: r.match_type, invoices: r.invoices || '',\n    category: isInv ? 'Sales ledger receipt' : (a.category || 'Unidentified'),\n    confidence: isInv ? r.confidence : (a.confidence || 'low'),\n    note: isInv ? (r.note || '') : [a.vat ? 'VAT: ' + a.vat : '', a.note || 'AI gave no suggestion'].filter(Boolean).join('. ') } };\n});"
+      },
+      "id": "837d6bfc-bd97-5dcf-9a2c-c376aeb59449",
+      "name": "Bank line records",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_bank_lines"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "4755e08b-0571-53c1-9771-4c3ba663db3c",
+      "name": "Record bank lines",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1060,
+        -140
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('Match payments (4 passes, code)').first().json.invoice_updates.map(u => ({ json: u }));"
+      },
+      "id": "be85f09b-ebbe-58ab-ad3b-fd7b5d83a75f",
+      "name": "Invoice updates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        -140
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_sales_invoices"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "invoice_no",
+              "condition": "eq",
+              "keyValue": "={{ $json.invoice_no }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "amount_paid": "={{ $json.amount_paid }}",
+            "status": "={{ $json.status }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "amount_paid",
+              "displayName": "amount_paid",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "9ec7775b-85c8-5167-b94f-74f769280a0e",
+      "name": "Mark invoices paid / part paid",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1500,
+        -140
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_sales_invoices"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "client_firm",
+              "condition": "eq",
+              "keyValue": "={{ $('Match payments (4 passes, code)').first().json.client_firm }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "neq",
+              "keyValue": "paid"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "e2e4fd30-33ff-53b8-8da8-020caff70896",
+      "name": "Still unpaid",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1720,
+        -140
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const today = $now.toFormat('yyyy-MM-dd');\nconst days = d => Math.round((new Date(today) - new Date(d)) / 86400000);\nconst by = {};\nfor (const i of $input.all().map(x => x.json).filter(x => x.invoice_no && x.due < today)) {\n  (by[i.customer] = by[i.customer] || { customer: i.customer, email: i.customer_email, invoices: [] }).invoices.push({\n    invoice_no: i.invoice_no, due: i.due, days_overdue: days(i.due), outstanding: +(i.amount - (i.amount_paid || 0)).toFixed(2), part_paid: i.status === 'part_paid' });\n}\nconst out = Object.values(by).map(c => {\n  const worst = Math.max(...c.invoices.map(i => i.days_overdue));\n  const tone = worst > 30 ? 'final notice: payment within 7 days or we pause credit' : worst > 14 ? 'firm but polite: ask for a payment date' : 'friendly reminder';\n  return { json: { ...c, worst_days: worst, tone, total: +c.invoices.reduce((s, i) => s + i.outstanding, 0).toFixed(2), week: $now.toFormat(\"kkkk-'W'WW\") } };\n});\nreturn out.length ? out : [{ json: { none: true } }];"
+      },
+      "id": "2278af6d-c15e-507f-8271-2dc1d8ae4f9d",
+      "name": "Overdue by customer + tone (code)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1940,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fbe58a4b-1683-4722-b6bc-e6c1eba9fae9",
+              "leftValue": "={{ !$json.none }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "22bd9f4e-2022-5f1e-8a33-0a3df46fd806",
+      "name": "Anyone to chase?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2160,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a short payment reminder email body (no subject line) from Harbour Cafe Ltd accounts to {{ $json.customer }}.\nTone: {{ $json.tone }}.\nInvoices (use these exact numbers):\n{{ $json.invoices.map(i => '- ' + i.invoice_no + ': £' + i.outstanding.toFixed(2) + ' outstanding, due ' + i.due + ' (' + i.days_overdue + ' days overdue)' + (i.part_paid ? ', part payment received, thank them' : '')).join('\\n') }}\nTotal outstanding: £{{ $json.total.toFixed(2) }}\nBank: Harbour Cafe Ltd, sort code 00-00-00, account 00000000 (demo).\nMax 110 words. British English. Sign off 'Accounts, Harbour Cafe Ltd'. Output only the email body."
+      },
+      "id": "c3b0cdce-0514-51f9-abc6-e38ad7cc17b4",
+      "name": "AI: write chase email",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        2380,
+        -240
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.4
+        }
+      },
+      "id": "b5f8c20b-28e4-5d36-92fa-b5733d4a88b2",
+      "name": "Gemini Flash-Lite (chase)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2380,
+        -20
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'chase:' + $('Overdue by customer + tone (code)').item.json.customer + ':' + $('Overdue by customer + tone (code)').item.json.week }}",
+            "channel": "email",
+            "to": "={{ $('Overdue by customer + tone (code)').item.json.email }}",
+            "subject": "=Payment reminder: £{{ $('Overdue by customer + tone (code)').item.json.total.toFixed(2) }} outstanding ({{ $('Overdue by customer + tone (code)').item.json.invoices.map(i => i.invoice_no).join(', ') }})",
+            "body": "={{ $json.text }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "f83a6141-0733-5e85-a034-09d6fae1f73f",
+      "name": "Send chase (once per customer per week)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2600,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $('Match payments (4 passes, code)').first().json;\nconst lines = $('Bank line records').all().map(i => i.json);\nconst byType = t => lines.filter(l => l.match_type === t);\nconst receipts = lines.filter(l => l.amount > 0), auto = receipts.filter(l => l.match_type !== 'unmatched_receipt');\nconst review = lines.filter(l => l.confidence === 'low');\nlet chases = [];\ntry { const sent = $('Send chase (once per customer per week)').all().map(i => i.json.status);\n  chases = $('Overdue by customer + tone (code)').all().map((i, k) => ({ ...i.json, outbox: sent[k] })).filter(c => !c.none); } catch (e) {}\nconst gbp = n => (n < 0 ? '-£' : '£') + Math.abs(Number(n)).toFixed(2);\nconst report = [\n  `Bank reconciliation: ${m.client_firm}`,\n  `${m.total_lines} lines on the statement, ${lines.length} new.`,\n  `Receipts: ${auto.length} of ${receipts.length} matched to invoices automatically (${gbp(auto.reduce((s, l) => s + l.amount, 0))}).`,\n  `  exact reference ${byType('exact_reference').length}, name + amount ${byType('name_and_amount').length}, combined ${byType('combined_payment').length}, part payments ${byType('part_payment').length}`,\n  `Expenses categorised by AI: ${byType('expense').length}.`,\n  ``, `NEEDS YOUR REVIEW (${review.length}):`,\n  ...review.map(l => `- ${l.date} ${l.description} ${gbp(l.amount)} → ${l.category} (${l.confidence}). ${l.note}`),\n  ``, `CHASED THIS WEEK (${chases.length}):`,\n  ...chases.map(c => `- ${c.customer}: ${gbp(c.total)} (${c.invoices.map(i => i.invoice_no).join(', ')}), worst ${c.worst_days} days, tone: ${c.tone} [${c.outbox}]`),\n];\nreturn [{ json: { status: 'reconciled', matched_receipts: auto.length, receipts: receipts.length, needs_review: review.length,\n  chased: chases.map(c => c.customer), report: report.join('\\n') } }];"
+      },
+      "id": "869306f3-2c3c-5068-87cc-0c084aaf19e0",
+      "name": "Build reconciliation report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2820,
+        -140
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'rec-report:' + $('Match payments (4 passes, code)').first().json.client_firm + ':' + $('Normalise lines').all().map(i => i.json.line_id).join('').length + ':' + $now.toFormat('yyyy-MM-dd') }}",
+            "channel": "email",
+            "to": "bookkeeping@ledgerandco.example",
+            "subject": "=Reconciliation done: {{ $('Match payments (4 passes, code)').first().json.client_firm }}",
+            "body": "={{ $json.report }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "cd17e78f-76ab-5c8e-9f25-e3c124d7537d",
+      "name": "Email report to accountant (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        3040,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "status",
+              "name": "status",
+              "type": "string",
+              "value": "={{ $('Build reconciliation report').item.json.status }}"
+            },
+            {
+              "id": "matched_receipts",
+              "name": "matched_receipts",
+              "type": "string",
+              "value": "={{ $('Build reconciliation report').item.json.matched_receipts + ' of ' + $('Build reconciliation report').item.json.receipts }}"
+            },
+            {
+              "id": "needs_review",
+              "name": "needs_review",
+              "type": "number",
+              "value": "={{ $('Build reconciliation report').item.json.needs_review }}"
+            },
+            {
+              "id": "chased",
+              "name": "chased",
+              "type": "array",
+              "value": "={{ $('Build reconciliation report').item.json.chased }}"
+            },
+            {
+              "id": "report",
+              "name": "report",
+              "type": "string",
+              "value": "={{ $('Build reconciliation report').item.json.report }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7f0bc962-8b92-5111-ac20-b89e756be286",
+      "name": "Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        3260,
+        -140
+      ]
+    }
+  ],
+  "connections": {
+    "Gemini Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: categorise leftovers",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Flash-Lite (chase)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: write chase email",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run with sample statement": {
+      "main": [
+        [
+          {
+            "node": "Sample statement (Harbour Cafe, Nov)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample statement (Harbour Cafe, Nov)": {
+      "main": [
+        [
+          {
+            "node": "Normalise lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload statement (CSV)": {
+      "main": [
+        [
+          {
+            "node": "Read CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CSV": {
+      "main": [
+        [
+          {
+            "node": "Normalise lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise lines": {
+      "main": [
+        [
+          {
+            "node": "Lines already reconciled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lines already reconciled": {
+      "main": [
+        [
+          {
+            "node": "Open invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open invoices": {
+      "main": [
+        [
+          {
+            "node": "Match payments (4 passes, code)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match payments (4 passes, code)": {
+      "main": [
+        [
+          {
+            "node": "Anything new?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything new?": {
+      "main": [
+        [
+          {
+            "node": "AI: categorise leftovers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already reconciled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: categorise leftovers": {
+      "main": [
+        [
+          {
+            "node": "Bank line records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bank line records": {
+      "main": [
+        [
+          {
+            "node": "Record bank lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record bank lines": {
+      "main": [
+        [
+          {
+            "node": "Invoice updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice updates": {
+      "main": [
+        [
+          {
+            "node": "Mark invoices paid / part paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark invoices paid / part paid": {
+      "main": [
+        [
+          {
+            "node": "Still unpaid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still unpaid": {
+      "main": [
+        [
+          {
+            "node": "Overdue by customer + tone (code)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Overdue by customer + tone (code)": {
+      "main": [
+        [
+          {
+            "node": "Anyone to chase?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anyone to chase?": {
+      "main": [
+        [
+          {
+            "node": "AI: write chase email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build reconciliation report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: write chase email": {
+      "main": [
+        [
+          {
+            "node": "Send chase (once per customer per week)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send chase (once per customer per week)": {
+      "main": [
+        [
+          {
+            "node": "Build reconciliation report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build reconciliation report": {
+      "main": [
+        [
+          {
+            "node": "Email report to accountant (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email report to accountant (once)": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

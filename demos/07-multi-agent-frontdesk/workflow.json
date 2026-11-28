@@ -775,7 +775,7 @@
           },
           "conditions": [
             {
-              "id": "1ec6d088-89a8-49eb-a2e0-8e308a8a47b4",
+              "id": "3a955b0c-a796-4703-bc7e-afabe2528c7e",
               "leftValue": "={{ $('Normalise channel').item.json.channel }}",
               "rightValue": "web",
               "operator": {

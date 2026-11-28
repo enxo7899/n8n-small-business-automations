@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "brightsmile": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://YOUR-N8N/mcp/brightsmile-mcp", "--header", "Authorization: Bearer ${BRIGHTSMILE_MCP_TOKEN}"],
+      "env": {"BRIGHTSMILE_MCP_TOKEN": "paste-the-token-from-the-n8n-credential"}
+    }
+  }
+}

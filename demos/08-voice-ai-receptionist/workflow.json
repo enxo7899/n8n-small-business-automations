@@ -1,0 +1,1663 @@
+{
+  "id": "sbDemo8VoiceAI00",
+  "name": "Demo 8 · Vet clinic: voice AI receptionist backend (Vapi tools + after-call automation)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 8 · Riverside Vets: voice AI receptionist (backend)\nA voice platform (Vapi, Retell, ElevenLabs) handles speech. **n8n is the brain behind it** through one webhook, `/webhook/riverside-voice`:\n\n1. **assistant-request**: a call starts → look up the caller ID → return a personalised assistant (greets known clients by name and pet, switches to out-of-hours mode after closing).\n2. **tool-calls**: mid-call the voice agent calls tools → real availability, validated idempotent booking, deterministic red-flag triage, account lookup. Answers go back within the same call.\n3. **end-of-call-report**: AI turns the transcript into a structured call record, logs it, texts the caller a summary once, and alerts the team about urgent or unresolved calls.\n\nPrices, slots and urgency never come from the language model.",
+        "height": 360,
+        "width": 760
+      },
+      "id": "0aa5bebc-3416-5e17-8d9b-f13bc0e32e37",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -900,
+        -760
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "riverside-voice",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "390bd269-a6f8-514b-9c03-f92c1d54a4ac",
+      "name": "Voice platform events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -880,
+        120
+      ],
+      "webhookId": "riverside-voice"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Vapi server-message format: { message: { type, call, toolCallList?, artifact?, ... } }\nconst m = ($input.first().json.body || {}).message || {};\nconst call = m.call || {};\nconst from_number = (call.customer && call.customer.number) || (m.customer && m.customer.number) || '';\nreturn [{ json: { type: m.type || 'unknown', call_id: call.id || '', from_number, message: m } }];"
+      },
+      "id": "4bc956f9-49f3-5a95-882a-9e71a008fc74",
+      "name": "Parse event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4d8177b6-6957-4c02-8d14-9a7942b3438a",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "assistant-request",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Call starting"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6b8e9c11-af22-4c85-be59-822daf7bf0c3",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "tool-calls",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Tool calls"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "717a8a8c-6b7b-44d4-8bc2-2b20f4a9c586",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "end-of-call-report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Call ended"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Other"
+        }
+      },
+      "id": "65a1c650-7eea-5ac7-9ab7-326c47ba7271",
+      "name": "Event type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -440,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_contacts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $json.from_number }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "5617329e-f238-5e30-8145-117e487fd795",
+      "name": "Who is calling?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -160,
+        -260
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $input.first().json;\nconst known = !!c.name;\nconst first = known ? c.name.split(' ')[0] : '';\nconst pet = known && c.pets ? c.pets.split(' (')[0] : '';\nconst now = $now.setZone('Europe/London');\nconst open = (now.weekday <= 5 && now.hour >= 9 && (now.hour < 17 || (now.hour === 17 && now.minute < 30)))\n          || (now.weekday === 6 && now.hour >= 9 && now.hour < 13);\nconst SERVER = $('Voice platform events').first().json.headers['x-forwarded-host']\n  ? 'https://' + $('Voice platform events').first().json.headers['x-forwarded-host'] + '/webhook/riverside-voice'\n  : 'https://YOUR-N8N/webhook/riverside-voice';\nconst tools = ['check_availability', 'book_appointment', 'triage_check', 'lookup_account'];\nconst system = [\n  'You are Rosie, the phone receptionist at Riverside Vets (small-animal clinic in Brighton). Speak naturally, short sentences, British English.',\n  known ? `The caller is ${c.name} (${c.email}). Pets on file: ${c.pets}. ${c.notes || ''}` : 'The caller is not on file: ask for their name and email before booking.',\n  open ? 'The clinic is open now.' : 'The clinic is CLOSED now. For anything urgent give the out-of-hours number 01632 960 999. You can still book routine appointments.',\n  'ALWAYS call triage_check when the caller describes symptoms, injuries or something the pet ate, and follow its instruction exactly.',\n  'Use check_availability before offering times (max 3). Read the booking back and get a yes before book_appointment.',\n  'Never quote prices or give medical advice. Use lookup_account for balances.',\n].join('\\n');\nreturn [{ json: { assistant: {\n  name: 'Rosie (Riverside Vets)',\n  firstMessage: known ? `Hi ${first}, it's Rosie at Riverside Vets. Is this about ${pet}?` : 'Hello, Riverside Vets, Rosie speaking. How can I help?',\n  model: { provider: 'google', model: 'gemini-2.5-flash', messages: [{ role: 'system', content: system }],\n           toolIds: [], tools: tools.map(name => ({ type: 'function', function: { name }, server: { url: SERVER } })) },\n  voice: { provider: '11labs', voiceId: 'british-female-warm' },\n  serverMessages: ['tool-calls', 'end-of-call-report'],\n  metadata: { known_caller: known, open_now: open },\n} } }];"
+      },
+      "id": "e0bcfd1d-08a6-5fd2-bd68-edce3548f080",
+      "name": "Build personalised assistant",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        60,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "a326e874-24db-5683-a073-f7958d4a0796",
+      "name": "Return assistant config",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        280,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ev = $input.first().json;\nconst from_number = ev.from_number;\nreturn (ev.message.toolCallList || []).map(tc => {\n  const fn = tc.function || {};\n  let args = tc.arguments || fn.arguments || {};\n  if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }\n  return { json: { toolCallId: tc.id, name: tc.name || fn.name, args, from_number, call_id: ev.call_id } };\n});"
+      },
+      "id": "d459a53a-9aa2-582a-b7b3-8ad45f66ae38",
+      "name": "One item per tool call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9d14fc20-114e-4f02-9cf0-606b1b7b0ce2",
+                    "leftValue": "={{ $json.name }}",
+                    "rightValue": "check_availability",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "check_availability"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "01549e5c-7709-4b5a-9349-dd1b2c351914",
+                    "leftValue": "={{ $json.name }}",
+                    "rightValue": "book_appointment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "book_appointment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "808e668c-fbe1-4876-b7fb-47df7a493292",
+                    "leftValue": "={{ $json.name }}",
+                    "rightValue": "triage_check",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "triage_check"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e4e3e7ee-abc8-42db-9bcf-2914843dfb6b",
+                    "leftValue": "={{ $json.name }}",
+                    "rightValue": "lookup_account",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "lookup_account"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "unknown tool"
+        }
+      },
+      "id": "876b0d75-3633-5044-b5bf-846b237841e3",
+      "name": "Route tool",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        60,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbCheckAvail0001",
+          "cachedResultName": "03 · Check availability",
+          "cachedResultUrl": "/workflow/sbCheckAvail0001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "riverside-vets",
+            "date": "={{ $json.args.date }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "7855e357-307d-5b29-8055-d8b820245e28",
+      "name": "Check availability",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        320,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "toolCallId",
+              "name": "toolCallId",
+              "type": "string",
+              "value": "={{ $('One item per tool call').item.json.toolCallId }}"
+            },
+            {
+              "id": "result",
+              "name": "result",
+              "type": "string",
+              "value": "={{ $json.closed ? 'We are closed on ' + $json.weekday + '.' : ($json.free_slots.length ? 'Free on ' + $json.weekday + ' ' + $json.date + ': ' + $json.free_slots.slice(0, 3).join(', ') + ($json.free_slots.length > 3 ? ' (and ' + ($json.free_slots.length - 3) + ' more)' : '') : 'No free slots on ' + $json.weekday + '.') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b4fb5f2f-829a-57a1-a15e-cc15e5756e32",
+      "name": "Say the slots",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        540,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbBookAppt000001",
+          "cachedResultName": "04 · Book appointment (validated, idempotent)",
+          "cachedResultUrl": "/workflow/sbBookAppt000001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "riverside-vets",
+            "date": "={{ $json.args.date }}",
+            "time": "={{ $json.args.time }}",
+            "client_name": "={{ $json.args.client_name }}",
+            "client_email": "={{ $json.args.client_email }}",
+            "client_phone": "={{ $json.from_number }}",
+            "patient": "={{ $json.args.patient }}",
+            "reason": "={{ $json.args.reason }}",
+            "source": "voice",
+            "idempotency_key": "={{ 'voice:' + $json.call_id + ':' + $json.args.date + 'T' + $json.args.time }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "time",
+              "displayName": "time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_name",
+              "displayName": "client_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_phone",
+              "displayName": "client_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient",
+              "displayName": "patient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "6f98df39-21d3-5b40-8e1b-2a78b254c6a8",
+      "name": "Book (validated, idempotent)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        320,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "toolCallId",
+              "name": "toolCallId",
+              "type": "string",
+              "value": "={{ $('One item per tool call').item.json.toolCallId }}"
+            },
+            {
+              "id": "result",
+              "name": "result",
+              "type": "string",
+              "value": "={{ $json.status === 'booked' || $json.status === 'already_booked' ? 'Booked. Reference ' + $json.booking_ref + ' for ' + DateTime.fromISO($json.start_at).toFormat('cccc d LLLL \\'at\\' HH:mm') + '. A confirmation email is on its way.' : 'Could not book: ' + ($json.problems || []).join('; ') + (($json.alternatives || []).length ? '. Nearest free times: ' + $json.alternatives.join(', ') : '') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7c17eb76-a4a3-56ed-bb87-a08e03461919",
+      "name": "Say the booking result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        540,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deterministic red-flag triage: the voice model asks, this code decides.\nconst RULES = [\n  [/(chocolate|xylitol|grape|raisin|sultana|lil(y|ies)|rat (bait|poison)|antifreeze|ibuprofen|paracetamol|poison)/i, 'emergency', 'possible poisoning'],\n  [/(not breathing|can'?t breathe|struggling to breathe|choking|blue gums)/i, 'emergency', 'breathing difficulty'],\n  [/(collaps|seizure|fitting|unconscious|hit by (a )?car|run over)/i, 'emergency', 'collapse / trauma'],\n  [/(bloat|swollen (belly|stomach|abdomen)|retching).*|(trying to vomit)/i, 'emergency', 'possible bloat'],\n  [/(strain\\w*).*(urin|wee|litter)|(litter|wee).*(strain\\w*)|blocked bladder/i, 'emergency', 'possible urinary blockage'],\n  [/(bleeding heavily|won'?t stop bleeding)/i, 'emergency', 'heavy bleeding'],\n  [/(not eat\\w* (for|since)|vomit\\w* (all|repeatedly|several)|diarrh?o?ea|limp\\w*|wound|cut )/i, 'see_today', 'needs to be seen today'],\n];\nfunction triage(text) {\n  for (const [re, level, why] of RULES) if (re.test(text)) return { level, why };\n  return { level: 'routine', why: 'no red flags' };\n}\n\nreturn $input.all().map(i => {\n  const t = triage(String(i.json.args.symptoms || ''));\n  const say = t.level === 'emergency'\n    ? `EMERGENCY (${t.why}). Tell the caller to come in now or, if we are closed, call 01632 960 999 immediately. Do not book a routine slot.`\n    : t.level === 'see_today' ? `See today (${t.why}). Offer the first free slot today.` : 'Routine. Offer a normal appointment.';\n  return { json: { toolCallId: i.json.toolCallId, result: say, level: t.level } };\n});"
+      },
+      "id": "15fbe7a3-f753-5012-af72-93701b471ee0",
+      "name": "Red-flag triage (code)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_contacts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $json.from_number }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "ecacb7b7-646a-5d39-a863-60416931abb6",
+      "name": "Account by caller ID",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        320,
+        360
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_client_accounts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "client_email",
+              "condition": "eq",
+              "keyValue": "={{ $json.email || 'none' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "09d79d4b-5678-5b1f-9207-c53fd30a2622",
+      "name": "Balance",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        540,
+        360
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "toolCallId",
+              "name": "toolCallId",
+              "type": "string",
+              "value": "={{ $('One item per tool call').item.json.toolCallId }}"
+            },
+            {
+              "id": "result",
+              "name": "result",
+              "type": "string",
+              "value": "={{ $json.client_email ? ($json.balance_gbp > 0 ? 'Balance £' + Number($json.balance_gbp).toFixed(2) + ' (' + $json.last_invoice + '). Offer to text a payment link.' : 'Nothing owed. Plan: ' + $json.plan + '.') : 'No account matches this phone number. Ask them to call reception in hours.' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c7be1e16-923f-558f-a476-3eaff82ba966",
+      "name": "Say the balance",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        760,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "toolCallId",
+              "name": "toolCallId",
+              "type": "string",
+              "value": "={{ $json.toolCallId }}"
+            },
+            {
+              "id": "result",
+              "name": "result",
+              "type": "string",
+              "value": "That tool isn't available. Offer to pass a message to reception."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "12c4248f-9377-5046-b142-58ee57089af6",
+      "name": "Unknown tool",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        540,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "id": "8e5a701f-b219-507d-8f22-1adb7419e25b",
+      "name": "All tool answers",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        980,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { results: $input.all().map(i => ({ toolCallId: i.json.toolCallId, result: i.json.result })) } }];"
+      },
+      "id": "bddb75dc-897f-5618-8b3e-c6b622255230",
+      "name": "Collect results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "e4166e59-7bfb-5fad-9eb9-b1a884462a72",
+      "name": "Return tool results",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1420,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { received: true } }}",
+        "options": {}
+      },
+      "id": "eb3ea34d-7623-51a1-9ad4-91f51f0b574a",
+      "name": "Acknowledge (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -160,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ev = $('Parse event').first().json, m = ev.message;\nconst transcript = m.transcript || (m.artifact && m.artifact.transcript) ||\n  ((m.artifact && m.artifact.messages) || []).map(x => `${x.role}: ${x.message || x.content}`).join('\\n');\nconst booking = (transcript.match(/BK-[A-Z0-9]{7}/) || [''])[0];\nreturn [{ json: { call_id: ev.call_id, from_number: ev.from_number, transcript, booking_ref: booking,\n  duration_s: Math.round(m.durationSeconds || 0), ended_reason: m.endedReason || '' } }];"
+      },
+      "id": "f3b82380-c295-5b53-9b03-7e8f4b2ac695",
+      "name": "Transcript + caller",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        60,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_contacts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $json.from_number }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "a76762b4-03a6-59a9-a51f-beab95b5dbf2",
+      "name": "Known caller?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        280,
+        620
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "text": "=CALL TRANSCRIPT (Riverside Vets phone line)\nCaller ID: {{ $('Transcript + caller').item.json.from_number }}{{ $json.name ? ' (on file: ' + $json.name + ')' : '' }}\n\n{{ $('Transcript + caller').item.json.transcript }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"caller_name\": {\n      \"type\": \"string\"\n    },\n    \"reason\": {\n      \"type\": \"string\",\n      \"description\": \"why they called, under 12 words\"\n    },\n    \"pet\": {\n      \"type\": \"string\",\n      \"description\": \"pet name and species, or empty\"\n    },\n    \"urgency\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"emergency\",\n        \"see_today\",\n        \"routine\",\n        \"none\"\n      ]\n    },\n    \"outcome\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"booked\",\n        \"advised_emergency\",\n        \"info_given\",\n        \"message_taken\",\n        \"unresolved\"\n      ]\n    },\n    \"follow_up\": {\n      \"type\": \"string\",\n      \"description\": \"what a person at the clinic must do next, or 'none'\"\n    },\n    \"sentiment\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"positive\",\n        \"neutral\",\n        \"worried\",\n        \"unhappy\"\n      ]\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"description\": \"2 sentences for the clinical record\"\n    },\n    \"sms_to_caller\": {\n      \"type\": \"string\",\n      \"description\": \"a friendly SMS recap for the caller, max 300 characters, include the booking reference if there is one, sign off 'Riverside Vets'\"\n    }\n  },\n  \"required\": [\n    \"reason\",\n    \"urgency\",\n    \"outcome\",\n    \"follow_up\",\n    \"sentiment\",\n    \"summary\",\n    \"sms_to_caller\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You write call records for a UK veterinary clinic. Only use facts said in the transcript. Never add medical advice to the SMS."
+        }
+      },
+      "id": "a724ac75-a52c-560a-9e31-ce24b368b947",
+      "name": "AI: structured call record",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        500,
+        620
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "f2276452-cf5d-5aea-9dee-fdb2fde00337",
+      "name": "Gemini Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        500,
+        840
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_call_log"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "call_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Transcript + caller').item.json.call_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "call_id": "={{ $('Transcript + caller').item.json.call_id }}",
+            "caller": "={{ $('Transcript + caller').item.json.from_number }}",
+            "caller_name": "={{ $json.output.caller_name || '' }}",
+            "duration_s": "={{ $('Transcript + caller').item.json.duration_s }}",
+            "ended_reason": "={{ $('Transcript + caller').item.json.ended_reason }}",
+            "reason": "={{ $json.output.reason }}",
+            "pet": "={{ $json.output.pet || '' }}",
+            "urgency": "={{ $json.output.urgency }}",
+            "outcome": "={{ $json.output.outcome }}",
+            "booking_ref": "={{ $('Transcript + caller').item.json.booking_ref }}",
+            "follow_up": "={{ $json.output.follow_up }}",
+            "sentiment": "={{ $json.output.sentiment }}",
+            "summary": "={{ $json.output.summary }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "call_id",
+              "displayName": "call_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "caller",
+              "displayName": "caller",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "caller_name",
+              "displayName": "caller_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "duration_s",
+              "displayName": "duration_s",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ended_reason",
+              "displayName": "ended_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "pet",
+              "displayName": "pet",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "urgency",
+              "displayName": "urgency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "outcome",
+              "displayName": "outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "follow_up",
+              "displayName": "follow_up",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sentiment",
+              "displayName": "sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "summary",
+              "displayName": "summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "66f46399-c62b-53c9-b0fd-2582d392b3db",
+      "name": "Log call",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        760,
+        620
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'call-recap:' + $('Transcript + caller').item.json.call_id }}",
+            "channel": "sms",
+            "to": "={{ $('Transcript + caller').item.json.from_number }}",
+            "subject": "",
+            "body": "={{ $('AI: structured call record').item.json.output.sms_to_caller }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "a56f0257-a637-5b1e-a534-069bcce7bd4a",
+      "name": "Text the caller a recap (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        980,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "21d2c677-d879-4499-a565-5d43a4c9180a",
+              "leftValue": "={{ $('AI: structured call record').item.json.output.urgency }}",
+              "rightValue": "emergency",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "915254a2-386a-4b76-b9e7-ac8be6367fda",
+              "leftValue": "={{ $('AI: structured call record').item.json.output.outcome }}",
+              "rightValue": "unresolved",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "a8ae3c90-e981-4127-b840-dc597139293b",
+              "leftValue": "={{ $('AI: structured call record').item.json.output.outcome }}",
+              "rightValue": "message_taken",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "db5a2398-2772-4cc6-a0f0-9903b54054e8",
+              "leftValue": "={{ $('AI: structured call record').item.json.output.sentiment }}",
+              "rightValue": "unhappy",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "f457e951-9fd7-495d-89d0-02c647e42a6e",
+              "leftValue": "={{ String($('AI: structured call record').item.json.output.follow_up || 'none').trim().toLowerCase().replace(/\\.$/, '') !== 'none' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "4404e94d-b825-5a57-a112-f7006e7ec6b3",
+      "name": "Needs a person?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'call-alert:' + $('Transcript + caller').item.json.call_id }}",
+            "channel": "email",
+            "to": "reception@riverside-vets.example",
+            "subject": "=Call needs follow-up: {{ $('AI: structured call record').item.json.output.urgency }} / {{ $('AI: structured call record').item.json.output.outcome }} ({{ $('Transcript + caller').item.json.from_number }})",
+            "body": "={{ $('AI: structured call record').item.json.output.summary }}\n\nTo do: {{ $('AI: structured call record').item.json.output.follow_up }}\nCaller: {{ $('AI: structured call record').item.json.output.caller_name || 'unknown' }} {{ $('Transcript + caller').item.json.from_number }}\nSentiment: {{ $('AI: structured call record').item.json.output.sentiment }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "b65fc4c4-a754-5b9e-b801-8f09c32eaa1e",
+      "name": "Alert the team (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1420,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true } }}",
+        "options": {}
+      },
+      "id": "aa912948-703d-5afc-8268-150fcf90cdc6",
+      "name": "Ignore other events",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -160,
+        900
+      ]
+    }
+  ],
+  "connections": {
+    "Gemini Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: structured call record",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Voice platform events": {
+      "main": [
+        [
+          {
+            "node": "Parse event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse event": {
+      "main": [
+        [
+          {
+            "node": "Event type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Event type": {
+      "main": [
+        [
+          {
+            "node": "Who is calling?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One item per tool call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acknowledge (200)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignore other events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Who is calling?": {
+      "main": [
+        [
+          {
+            "node": "Build personalised assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build personalised assistant": {
+      "main": [
+        [
+          {
+            "node": "Return assistant config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per tool call": {
+      "main": [
+        [
+          {
+            "node": "Route tool",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route tool": {
+      "main": [
+        [
+          {
+            "node": "Check availability",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Book (validated, idempotent)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Red-flag triage (code)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Account by caller ID",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unknown tool",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check availability": {
+      "main": [
+        [
+          {
+            "node": "Say the slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Say the slots": {
+      "main": [
+        [
+          {
+            "node": "All tool answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Book (validated, idempotent)": {
+      "main": [
+        [
+          {
+            "node": "Say the booking result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Say the booking result": {
+      "main": [
+        [
+          {
+            "node": "All tool answers",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Red-flag triage (code)": {
+      "main": [
+        [
+          {
+            "node": "All tool answers",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Account by caller ID": {
+      "main": [
+        [
+          {
+            "node": "Balance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Balance": {
+      "main": [
+        [
+          {
+            "node": "Say the balance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Say the balance": {
+      "main": [
+        [
+          {
+            "node": "All tool answers",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Unknown tool": {
+      "main": [
+        [
+          {
+            "node": "All tool answers",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "All tool answers": {
+      "main": [
+        [
+          {
+            "node": "Collect results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect results": {
+      "main": [
+        [
+          {
+            "node": "Return tool results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge (200)": {
+      "main": [
+        [
+          {
+            "node": "Transcript + caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcript + caller": {
+      "main": [
+        [
+          {
+            "node": "Known caller?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known caller?": {
+      "main": [
+        [
+          {
+            "node": "AI: structured call record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: structured call record": {
+      "main": [
+        [
+          {
+            "node": "Log call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log call": {
+      "main": [
+        [
+          {
+            "node": "Text the caller a recap (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Text the caller a recap (once)": {
+      "main": [
+        [
+          {
+            "node": "Needs a person?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs a person?": {
+      "main": [
+        [
+          {
+            "node": "Alert the team (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

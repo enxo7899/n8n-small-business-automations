@@ -1,0 +1,524 @@
+{
+  "id": "sbDemo9McpServer",
+  "name": "Demo 9 · Dental practice: MCP server (run the practice from Claude, ChatGPT or any agent)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 9 · BrightSmile Dental: the practice as an MCP server\n**MCP (Model Context Protocol)** is the standard way AI assistants plug into tools. This workflow turns the practice into an MCP server at `/mcp/brightsmile-mcp`, so the practice manager can run the day from **Claude, ChatGPT, Cursor or any agent**: \"What's on tomorrow?\", \"Book Jamie in for Thursday\", \"Email the patient a reminder\".\n\n- **Bearer-token auth**: only clients with the practice's token can connect.\n- Every tool is the same validated logic the other demos use: bookings go through the idempotent booking workflow, messages through the send-once outbox.\n- Read tools are scoped (one patient by email, one day's diary). There is no 'run SQL' tool.",
+        "height": 300,
+        "width": 680
+      },
+      "id": "f4d9c746-30db-55eb-be05-f5c66a9410e6",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "bearerAuth",
+        "path": "brightsmile-mcp",
+        "instructions": "Tools for BrightSmile Dental (private UK dental practice; clinic id brightsmile-dental; times are Europe/London). Check availability before booking. Read a booking back to the user before calling book_appointment. message_patient is for practice admin only (reminders, confirmations); never send clinical advice."
+      },
+      "id": "b295e876-9eaa-525c-838e-256727cf75a9",
+      "name": "MCP server (BrightSmile)",
+      "type": "@n8n/n8n-nodes-langchain.mcpTrigger",
+      "typeVersion": 2.1,
+      "position": [
+        -360,
+        120
+      ],
+      "webhookId": "brightsmile-mcp",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "HlfzvA5i2Qr2VleV",
+          "name": "BrightSmile MCP token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "description": "Free 30-minute appointment times at BrightSmile Dental for one date (YYYY-MM-DD).",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbCheckAvail0001",
+          "cachedResultName": "03 · Check availability",
+          "cachedResultUrl": "/workflow/sbCheckAvail0001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "brightsmile-dental",
+            "date": "={{ $fromAI('date', 'YYYY-MM-DD', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "2ac261eb-6859-5ba9-818e-ce22ac6ea2a6",
+      "name": "check_availability",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        -700,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Book a confirmed appointment. Validated in code (hours, free slot, email) and idempotent. Returns booked / already_booked / rejected with alternatives.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbBookAppt000001",
+          "cachedResultName": "04 · Book appointment (validated, idempotent)",
+          "cachedResultUrl": "/workflow/sbBookAppt000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "brightsmile-dental",
+            "date": "={{ $fromAI('date', 'YYYY-MM-DD', 'string') }}",
+            "time": "={{ $fromAI('time', 'HH:MM 24h', 'string') }}",
+            "client_name": "={{ $fromAI('client_name', 'Patient full name', 'string') }}",
+            "client_email": "={{ $fromAI('client_email', 'Patient email', 'string') }}",
+            "client_phone": "={{ $fromAI('client_phone', 'Phone or empty', 'string') }}",
+            "patient": "",
+            "reason": "={{ $fromAI('reason', 'e.g. check-up, hygienist, filling', 'string') }}",
+            "source": "mcp",
+            "idempotency_key": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "time",
+              "displayName": "time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_name",
+              "displayName": "client_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_phone",
+              "displayName": "client_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient",
+              "displayName": "patient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "2be4af4c-dd57-53c3-aab6-57957afd741b",
+      "name": "book_appointment",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        -540,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "All BrightSmile appointments on one date (YYYY-MM-DD): time, patient, reason, status, booking_ref.",
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "clinic",
+              "condition": "eq",
+              "keyValue": "brightsmile-dental"
+            },
+            {
+              "keyName": "start_at",
+              "condition": "like",
+              "keyValue": "={{ $fromAI('date', 'YYYY-MM-DD', 'string') }}T"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "635fbf2f-fc3b-54ca-be83-b5d0e3aacb0a",
+      "name": "day_schedule",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        -380,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Every appointment for one patient, looked up by exact email address.",
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "client_email",
+              "condition": "eq",
+              "keyValue": "={{ $fromAI('client_email', 'Patient email, lowercase', 'string') }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "d18b0d9d-f994-5527-83c8-b74bd8aaf41b",
+      "name": "find_patient_appointments",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        -220,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "The practice's approved answers: hours, address, parking, prices, policies.",
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_clinic_faq"
+        },
+        "returnAll": true
+      },
+      "id": "25aaac2c-7aa5-532f-86e2-9ba2ab5bb666",
+      "name": "practice_faq",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        -60,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Patient emails that went through the approval process (Demo 6): category, decision, reply sent, manager note, minutes waited.",
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_approvals"
+        },
+        "returnAll": true
+      },
+      "id": "29dfd301-b71f-59d8-905f-97bf5180a393",
+      "name": "recent_email_decisions",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        100,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Email a patient an admin message (reminder, confirmation, running late). Goes through the send-once outbox: the same purpose + patient + date is never sent twice.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'mcp:' + $fromAI('purpose', 'one word, e.g. reminder', 'string') + ':' + $fromAI('to', 'Patient email', 'string') + ':' + $now.toFormat('yyyy-MM-dd') }}",
+            "channel": "email",
+            "to": "={{ $fromAI('to', 'Patient email', 'string') }}",
+            "subject": "={{ $fromAI('subject', 'Email subject', 'string') }}",
+            "body": "={{ $fromAI('body', 'Email body, signed BrightSmile Dental', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "d2a72d09-aede-5629-a794-cd5db4f89680",
+      "name": "message_patient",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        260,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "check_availability": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP server (BrightSmile)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "book_appointment": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP server (BrightSmile)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "day_schedule": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP server (BrightSmile)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "find_patient_appointments": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP server (BrightSmile)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "practice_faq": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP server (BrightSmile)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "recent_email_decisions": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP server (BrightSmile)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "message_patient": {
+      "ai_tool": [
+        [
+          {
+            "node": "MCP server (BrightSmile)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

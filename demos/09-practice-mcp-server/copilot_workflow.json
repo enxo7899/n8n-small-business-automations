@@ -1,0 +1,185 @@
+{
+  "id": "sbDemo9McpClient",
+  "name": "Demo 9b · Practice ops copilot (n8n agent using the MCP server)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 9b · Practice ops copilot\nAn internal chat for the practice manager. The agent has **one tool: the MCP Client**, pointed at the Demo 9 MCP server. It discovers the practice tools at runtime, so adding a tool to the server makes it available here (and in Claude Desktop) with no change to this workflow.",
+        "height": 220,
+        "width": 560
+      },
+      "id": "5ca43b04-caa0-5c58-9714-bf6b1c48d22d",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "public": true,
+        "mode": "hostedChat",
+        "initialMessages": "Morning! Ask me about the diary, patients or emails.",
+        "options": {
+          "title": "BrightSmile ops copilot",
+          "subtitle": "Connected to the practice MCP server",
+          "loadPreviousSession": "memory"
+        }
+      },
+      "id": "4a8ef3e7-37c9-5e91-821d-d050a7bfb1cb",
+      "name": "Manager chat",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -540,
+        100
+      ],
+      "webhookId": "brightsmile-copilot"
+    },
+    {
+      "parameters": {
+        "promptType": "auto",
+        "options": {
+          "systemMessage": "=You help the practice manager at BrightSmile Dental. Today is {{ $now.toFormat('cccc d LLLL yyyy') }} ({{ $now.toFormat('yyyy-MM-dd') }}). Use the practice tools for every fact; never guess times, names or prices. Be brief: lists for schedules, one line per item.",
+          "maxIterations": 10
+        }
+      },
+      "id": "733bb2c7-c031-5013-89a3-fb0126d189eb",
+      "name": "Ops copilot",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -200,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "0098a21c-740a-5aab-9eab-fa84f6ff73ce",
+      "name": "Gemini Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -360,
+        360
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 10
+      },
+      "id": "42e0d208-fecb-5dd6-b2cf-96c1be4a37b6",
+      "name": "Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -200,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "endpointUrl": "http://127.0.0.1:5678/mcp/brightsmile-mcp",
+        "serverTransport": "httpStreamable",
+        "authentication": "bearerAuth",
+        "include": "all",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "99c69bbf-a6c9-5178-9e16-bce527ed8a83",
+      "name": "Practice MCP server",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        -40,
+        360
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "HlfzvA5i2Qr2VleV",
+          "name": "BrightSmile MCP token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manager chat": {
+      "main": [
+        [
+          {
+            "node": "Ops copilot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Ops copilot",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Ops copilot",
+            "type": "ai_memory",
+            "index": 0
+          },
+          {
+            "node": "Manager chat",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Practice MCP server": {
+      "ai_tool": [
+        [
+          {
+            "node": "Ops copilot",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

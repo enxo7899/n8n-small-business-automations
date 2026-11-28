@@ -93,7 +93,7 @@
           },
           "conditions": [
             {
-              "id": "99c81788-af79-4435-a288-7fadcdf76a57",
+              "id": "58fa1ce9-521a-4bd9-ab17-74d228b7d00c",
               "leftValue": "={{ $json.event_key }}",
               "rightValue": "",
               "operator": {
@@ -224,7 +224,7 @@
           },
           "conditions": [
             {
-              "id": "38f0d0b1-3b82-4a5d-8c4b-f3bfc94741ee",
+              "id": "6b65f2ce-0717-4c06-af1d-c959d961d731",
               "leftValue": "={{ $json.needs_approval }}",
               "rightValue": "",
               "operator": {
@@ -640,7 +640,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "c0f81bde-7219-4298-a67f-2e6ee591176b",
+                    "id": "9e5ced62-2777-414c-a87d-796add1cac87",
                     "leftValue": "={{ $json.Decision }}",
                     "rightValue": "Approve as written",
                     "operator": {
@@ -664,7 +664,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "4af39892-db00-4ffd-b31a-92f88a5c1d21",
+                    "id": "b43fd19d-d033-4ce8-96f2-4afc13226214",
                     "leftValue": "={{ $json.Decision }}",
                     "rightValue": "Send my edited version",
                     "operator": {
@@ -688,7 +688,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "46f3bd88-b386-42a8-80b7-cb9f443bbde4",
+                    "id": "f2b6e8c3-35c6-4eb4-826a-4ff77e406b9b",
                     "leftValue": "={{ $json.Decision }}",
                     "rightValue": "Don't send, I'll handle it",
                     "operator": {

@@ -1,0 +1,11 @@
+{
+  "_comment": "Point a Vapi phone number's Server URL at https://YOUR-N8N/webhook/riverside-voice. With assistant-request enabled, n8n returns the assistant below per call (personalised). These are the tool schemas the voice model sees.",
+  "serverUrl": "https://YOUR-N8N/webhook/riverside-voice",
+  "serverMessages": ["assistant-request", "tool-calls", "end-of-call-report"],
+  "tools": [
+    {"type": "function", "function": {"name": "check_availability", "description": "Free 30-minute slots for one date", "parameters": {"type": "object", "properties": {"date": {"type": "string", "description": "YYYY-MM-DD"}}, "required": ["date"]}}},
+    {"type": "function", "function": {"name": "book_appointment", "description": "Book after the caller confirmed the read-back", "parameters": {"type": "object", "properties": {"date": {"type": "string"}, "time": {"type": "string", "description": "HH:MM"}, "client_name": {"type": "string"}, "client_email": {"type": "string"}, "patient": {"type": "string"}, "reason": {"type": "string"}}, "required": ["date", "time", "client_name", "client_email", "patient", "reason"]}}},
+    {"type": "function", "function": {"name": "triage_check", "description": "Call whenever the caller describes symptoms, injuries or something the pet ate", "parameters": {"type": "object", "properties": {"symptoms": {"type": "string"}}, "required": ["symptoms"]}}},
+    {"type": "function", "function": {"name": "lookup_account", "description": "Balance for the caller's account (matched by caller ID)", "parameters": {"type": "object", "properties": {}}}}
+  ]
+}

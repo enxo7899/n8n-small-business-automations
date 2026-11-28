@@ -95,7 +95,7 @@
           },
           "conditions": [
             {
-              "id": "e7c69f09-c61c-4b75-98cf-f4939ec95498",
+              "id": "6b061ea2-4b7d-456a-b332-85dd7cb0fbf8",
               "leftValue": "={{ $json.idempotency_key }}",
               "rightValue": "",
               "operator": {
@@ -183,7 +183,7 @@
           },
           "conditions": [
             {
-              "id": "cad0635b-a83f-4fcd-b5b8-cafdbc86d09a",
+              "id": "126fdfa5-fee0-4c1e-9589-2c6370204de2",
               "leftValue": "={{ $json.live_send }}",
               "rightValue": "",
               "operator": {
