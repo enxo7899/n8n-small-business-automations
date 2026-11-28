@@ -1,0 +1,318 @@
+{
+  "id": "sbErrorHandler01",
+  "name": "01 · Error handler (log + alert)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Error workflow\nEvery other workflow points here in **Settings → Error workflow**.\nAny failure that survives node-level retries lands here: it is written to `sb_error_log` and the on-call person gets an alert (through the same send-once sub-workflow, so a flapping failure doesn't spam them: one alert per execution).",
+        "height": 240,
+        "width": 420
+      },
+      "id": "84d418e1-77cd-5c34-aaf5-2b37443f55e9",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "17cb2c66-b122-54b6-b53b-87ed244bad10",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -380,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "workflow_name",
+              "type": "string",
+              "value": "={{ $json.workflow.name }}"
+            },
+            {
+              "id": "a2",
+              "name": "node",
+              "type": "string",
+              "value": "={{ $json.execution.lastNodeExecuted || ($json.trigger && $json.trigger.error && $json.trigger.error.node && $json.trigger.error.node.name) || 'trigger' }}"
+            },
+            {
+              "id": "a3",
+              "name": "message",
+              "type": "string",
+              "value": "={{ ($json.execution.error && $json.execution.error.message) || ($json.trigger && $json.trigger.error && $json.trigger.error.message) || 'Unknown error' }}"
+            },
+            {
+              "id": "a4",
+              "name": "execution_id",
+              "type": "string",
+              "value": "={{ $json.execution.id || 'n/a' }}"
+            },
+            {
+              "id": "a5",
+              "name": "execution_url",
+              "type": "string",
+              "value": "={{ $json.execution.url || '' }}"
+            },
+            {
+              "id": "a6",
+              "name": "mode",
+              "type": "string",
+              "value": "={{ $json.execution.mode || 'trigger' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "17f0c78d-17ae-5a7b-9653-235ca5cece2c",
+      "name": "Shape error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -160,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_error_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_name": "={{ $json.workflow_name }}",
+            "node": "={{ $json.node }}",
+            "message": "={{ $json.message }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "execution_url": "={{ $json.execution_url }}",
+            "mode": "={{ $json.mode }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "node",
+              "displayName": "node",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_url",
+              "displayName": "execution_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "e8308c0e-9892-5f72-a4ee-9201b1d3fe52",
+      "name": "Log to sb_error_log",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        60,
+        60
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'error:' + $('Shape error').item.json.execution_id + ':' + $('Shape error').item.json.workflow_name }}",
+            "channel": "email",
+            "to": "ops-alerts@example.com",
+            "subject": "=⚠️ n8n failure: {{ $('Shape error').item.json.workflow_name }}",
+            "body": "=Workflow: {{ $('Shape error').item.json.workflow_name }}\nNode: {{ $('Shape error').item.json.node }}\nError: {{ $('Shape error').item.json.message }}\nExecution: {{ $('Shape error').item.json.execution_url || $('Shape error').item.json.execution_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "e1a3a87e-399b-5173-8f1d-f4f758eca843",
+      "name": "Alert on-call (send once per execution)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        280,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Shape error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape error": {
+      "main": [
+        [
+          {
+            "node": "Log to sb_error_log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to sb_error_log": {
+      "main": [
+        [
+          {
+            "node": "Alert on-call (send once per execution)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

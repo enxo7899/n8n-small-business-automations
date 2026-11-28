@@ -1,0 +1,63 @@
+# n8n automations for small service businesses
+
+Four working n8n workflows for the kind of clients who run on phones, inboxes and spreadsheets: **vet clinics, dental practices and accounting firms**. Each one uses AI where judgement is needed and plain code where rules matter, and each one is built to be safe to re-run.
+
+Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current AI nodes (AI Agent v3.1, Information Extractor, Basic LLM Chain, Workflow tools, Data tables).
+
+| # | Demo | Client type | What it shows |
+|---|------|-------------|---------------|
+| 1 | [Enquiry → AI triage → booking](demos/01-vet-enquiry-triage/) | Vet clinic | Structured AI extraction, code-enforced safety rules, real slot booking, idempotent webhook |
+| 2 | [AI receptionist agent](demos/02-dental-ai-receptionist/) | Dental practice | AI Agent + memory + 4 tools, booking only through a validated sub-workflow, confirm-before-write |
+| 3 | [Invoice intake → validated ledger rows](demos/03-accountant-invoice-intake/) | Accounting firm | PDF → typed fields, maths/VAT checks in code, duplicate-invoice detection, review queue |
+| 4 | [No-show rebooking + review requests](demos/04-noshow-and-review-followups/) | Vet + dental | Scheduled job, AI-written messages from facts only, send-once guarantees |
+
+## How every workflow is built
+
+**1. Idempotency: a re-run never double-books or double-sends.**
+- Every inbound event gets a key (email `Message-ID`, form submission id, or a hash of sender + content). Demo 1 stores the result per key, so a retried webhook gets the original answer back.
+- Bookings are keyed too: [`04 · Book appointment`](shared/04_book_appointment.json) returns the existing booking if it sees the same key again.
+- All outgoing messages go through [`02 · Send message once`](shared/02_send_message_once.json), an outbox keyed like `confirm:BK-123` or `noshow:BK-123`. If the key exists, the send is skipped.
+- Invoices are de-duplicated on client + supplier + invoice number, because clients resend invoices all the time.
+
+**2. Retries on anything that talks to the outside world.** AI calls and storage nodes use *Retry on fail* (3 tries, 3 s apart).
+
+**3. An error workflow that logs and alerts.** Every workflow points to [`01 · Error handler`](shared/01_error_handler.json) in its settings. Anything that still fails after retries is written to the `sb_error_log` table with a link to the execution, and the on-call person gets one alert per failed execution.
+
+**4. The AI decides, the code enforces.** The model classifies, extracts and writes. It never books a slot, posts an invoice or sends a message by itself. Validation (opening hours, slot still free, VAT maths, red-flag emergency words) happens in code that the model can't talk its way around.
+
+**5. Swappable edges.** Storage is n8n data tables so the demos run anywhere with no extra accounts. In a client build those become Google Calendar, Sheets, Airtable, Xero or the practice-management system. Sending is in dry-run (`live_send = false`) and writes to the outbox table; switch it on and attach Gmail/SMTP/Twilio to go live.
+
+```
+inbound (webhook / chat / schedule)
+   │
+   ├─ event key → seen before? ──yes──▶ return original result
+   │
+   ├─ AI step (structured output, retries)
+   ├─ code rules (validation, safety overrides)
+   │
+   ├─ shared sub-workflows ── Check availability
+   │                       ├─ Book appointment (validated, idempotent)
+   │                       └─ Send message once (outbox)
+   │
+   └─ record result ──▶ respond
+            any failure ──▶ Error handler: log + alert
+```
+
+## Run it yourself (about 10 minutes)
+
+1. n8n 2.x (cloud or self-hosted). Import every file in [`shared/`](shared/) first, then the `workflow.json` in each demo folder (**Workflows → Import from file**).
+2. Open `00 · Setup` and click **Execute workflow**. It creates the six data tables and seeds the dental FAQ and some past appointments.
+3. Add a **Google Gemini** credential (free key from [AI Studio](https://aistudio.google.com/apikey)) and select it on the model nodes. The demos use `gemini-3.5-flash-lite` because the free tier of the bigger Flash model allows only 20 requests a day. Any chat model works: swap the Gemini node for Anthropic (Claude) or OpenAI.
+4. On the *Execute workflow* / *tool* nodes, re-select the sub-workflows from the list if n8n gave them new IDs on import.
+5. Publish the shared workflows, then the demos. Each demo README has copy-paste test requests.
+
+## Repo layout
+
+```
+shared/   00 setup · 01 error handler · 02 send once · 03 availability · 04 booking
+demos/    one folder per demo: workflow.json, README, screenshots, sample inputs
+scripts/  test_all.sh: runs every scenario (Demos 1-3) against your n8n
+```
+
+---
+Built by Enxo Mucaj ([EMSoft](https://github.com/enxo7899)). Related: [bookings-mcp](https://github.com/enxo7899/bookings-mcp) (same booking guard-rails as an MCP server), [inbox-to-crm](https://github.com/enxo7899/inbox-to-crm), [support-agent-evals](https://github.com/enxo7899/support-agent-evals).

@@ -1,0 +1,493 @@
+{
+  "id": "sbDemo2DentalRcp",
+  "name": "Demo 2 · Dental clinic: AI receptionist agent",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 2 · BrightSmile Dental: AI receptionist (agent + tools)\nHosted chat widget (embeddable on the clinic site). The **AI Agent** can only act through tools:\n- `clinic_faq`: reads the practice FAQ data table (prices/policies never come from the model)\n- `check_availability` / `book_appointment`: the same sub-workflows as Demo 1, so validation, slot checks and **idempotency** live in code, not in the prompt\n- `handoff_to_staff`: one alert per conversation to reception\n\nMemory keeps the last 12 turns per chat session. Booking requires an explicit 'yes' read-back.",
+        "height": 300,
+        "width": 600
+      },
+      "id": "866f02c6-9cb2-516a-875a-5c5954b621cf",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "public": true,
+        "mode": "hostedChat",
+        "initialMessages": "Hi, I'm Ava from BrightSmile Dental 👋\nI can answer questions, check availability and book you in. How can I help?",
+        "options": {
+          "title": "BrightSmile Dental",
+          "subtitle": "Bookings & questions, 24/7",
+          "inputPlaceholder": "Ask about prices, hours or book a visit…",
+          "loadPreviousSession": "memory"
+        }
+      },
+      "id": "92541d21-6c7f-51d4-96cd-bba4c9933102",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -540,
+        100
+      ],
+      "webhookId": "brightsmile-receptionist"
+    },
+    {
+      "parameters": {
+        "promptType": "auto",
+        "options": {
+          "systemMessage": "=You are Ava, the virtual receptionist for BrightSmile Dental, a private dental practice in Brighton, UK.\nToday is {{ $now.toFormat('cccc d LLLL yyyy') }} and the time is {{ $now.toFormat('HH:mm') }} (UK).\n\nWhat you can do: answer practice questions, check real availability, book appointments, and pass anything else to the team.\n\nRules (follow strictly):\n1. Facts about the practice (prices, hours, address, parking, policies, NHS) come ONLY from the clinic_faq tool. If the answer isn't there, say you'll check with the team and use handoff_to_staff. Never guess a price.\n2. Never diagnose or give clinical advice. For pain or swelling, offer the earliest slot and give the emergency line (01273 555 010). If they mention facial swelling with difficulty breathing or swallowing, tell them to call 999 now and do nothing else.\n3. Before offering times ALWAYS call check_availability for the date (YYYY-MM-DD). Offer at most 3 times. Never offer a time the tool didn't return.\n4. To book you need: full name, email, reason, and a date+time from check_availability. Read the details back in one line and get an explicit \"yes\" BEFORE calling book_appointment. Call it once per booking.\n5. If book_appointment returns status \"rejected\", explain briefly and offer the alternatives it returned. If it returns \"already_booked\", tell them it is already booked (same reference) — never book twice.\n6. Cancellations, changes to existing bookings, complaints, insurance or anything you can't do: use handoff_to_staff with a short summary and tell the patient the team will get back to them today.\n7. Be warm and brief (2-4 sentences). British English. Dates like \"Tuesday 1 December at 10:30\".",
+          "maxIterations": 8
+        }
+      },
+      "id": "ed590510-00c4-5e1d-8c12-a4021c9f4f35",
+      "name": "AI receptionist",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -160,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "0469e91f-329b-5f07-b337-897cf6e0a8ac",
+      "name": "Gemini 3.5 Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -420,
+        380
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 12
+      },
+      "id": "602dca64-f165-506f-8fe6-8b9da39d1e7c",
+      "name": "Conversation memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -260,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Returns every BrightSmile Dental FAQ entry (topic + answer): hours, address, parking, prices, hygienist, emergencies, cancellation policy, payment, NHS. Call it for any question about the practice.",
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_clinic_faq"
+        },
+        "returnAll": true
+      },
+      "id": "081373cb-5146-5bb2-9d74-3440ce33df82",
+      "name": "clinic_faq",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        -100,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Get free 30-minute appointment times for one date. Input date as YYYY-MM-DD. Returns free_slots (HH:MM) and whether the practice is closed that day.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbCheckAvail0001",
+          "cachedResultName": "03 · Check availability",
+          "cachedResultUrl": "/workflow/sbCheckAvail0001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "brightsmile-dental",
+            "date": "={{ $fromAI('date', 'Date to check, YYYY-MM-DD', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "f0b01ceb-d268-5c56-91cf-ae5d0a738260",
+      "name": "check_availability",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        60,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Book an appointment AFTER the patient confirmed the read-back. Returns status booked | already_booked | rejected (with problems and alternatives) and a booking_ref.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbBookAppt000001",
+          "cachedResultName": "04 · Book appointment (validated, idempotent)",
+          "cachedResultUrl": "/workflow/sbBookAppt000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "brightsmile-dental",
+            "date": "={{ $fromAI('date', 'Appointment date YYYY-MM-DD', 'string') }}",
+            "time": "={{ $fromAI('time', 'Start time HH:MM, 24h, from check_availability', 'string') }}",
+            "client_name": "={{ $fromAI('client_name', 'Patient full name', 'string') }}",
+            "client_email": "={{ $fromAI('client_email', 'Patient email', 'string') }}",
+            "client_phone": "={{ $fromAI('client_phone', 'Patient phone if given, else empty', 'string') }}",
+            "patient": "",
+            "reason": "={{ $fromAI('reason', 'Reason for visit, e.g. new patient check-up, hygienist, toothache', 'string') }}",
+            "source": "chat",
+            "idempotency_key": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "time",
+              "displayName": "time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_name",
+              "displayName": "client_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_phone",
+              "displayName": "client_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient",
+              "displayName": "patient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "c8ba8ed6-1302-526a-9042-dd36e590c5bf",
+      "name": "book_appointment",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Pass the conversation to the reception team (cancellations, changes, complaints, unknown answers). Sends one message per conversation.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'chat-handoff:' + $('When chat message received').item.json.sessionId }}",
+            "channel": "email",
+            "to": "reception@brightsmile.example",
+            "subject": "Chat hand-off from Ava",
+            "body": "={{ $fromAI('summary', 'Short summary for staff: who, what they need, contact details given', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "1643012c-18c4-5a3f-a239-14e1dd556b02",
+      "name": "handoff_to_staff",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        380,
+        380
+      ]
+    }
+  ],
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "AI receptionist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini 3.5 Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI receptionist",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI receptionist",
+            "type": "ai_memory",
+            "index": 0
+          },
+          {
+            "node": "When chat message received",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "clinic_faq": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI receptionist",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_availability": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI receptionist",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "book_appointment": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI receptionist",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "handoff_to_staff": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI receptionist",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

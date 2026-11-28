@@ -1,0 +1,132 @@
+{
+  "id": "sbCheckAvail0001",
+  "name": "03 · Check availability",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Check availability\nReturns the free 30-minute slots for a clinic on a date. Used as a **tool** by the AI receptionist and as a step in the triage flow. Opening hours live in the Code node; in production this would read Google Calendar / the practice-management system.",
+        "height": 200,
+        "width": 420
+      },
+      "id": "56d15fea-74e0-529b-aab6-8d833f4f459b",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "clinic"
+            },
+            {
+              "name": "date"
+            }
+          ]
+        }
+      },
+      "id": "4b5b26a4-ce6b-5f15-8cc3-de5a3d3f752e",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -400,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "clinic",
+              "condition": "eq",
+              "keyValue": "={{ $json.clinic }}"
+            },
+            {
+              "keyName": "start_at",
+              "condition": "like",
+              "keyValue": "={{ $json.date }}T"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "14098f7e-46a6-58a4-bc7e-5b41f36bbb90",
+      "name": "Appointments that day",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -180,
+        60
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Opening hours per clinic. 0 = Sunday. Slots are 30 minutes.\nconst HOURS = {\n  'riverside-vets':   { 1:['09:00','17:30'], 2:['09:00','17:30'], 3:['09:00','17:30'], 4:['09:00','17:30'], 5:['09:00','17:30'], 6:['09:00','13:00'] },\n  'brightsmile-dental': { 1:['08:30','17:00'], 2:['08:30','17:00'], 3:['08:30','19:00'], 4:['08:30','17:00'], 5:['08:30','15:00'] },\n};\nconst SLOT_MIN = 30;\nconst toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };\nconst toHHMM = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');\nfunction openSlots(clinic, date) {\n  const hours = HOURS[clinic];\n  if (!hours) throw new Error(`Unknown clinic \"${clinic}\"`);\n  const day = new Date(date + 'T12:00:00Z').getUTCDay();\n  const h = hours[day];\n  if (!h) return [];\n  const out = [];\n  for (let m = toMin(h[0]); m + SLOT_MIN <= toMin(h[1]); m += SLOT_MIN) out.push(toHHMM(m));\n  return out;\n}\nfunction nowLocal() { // clinic-local \"YYYY-MM-DDTHH:MM\" (workflow timezone = Europe/London)\n  return $now.toFormat(\"yyyy-MM-dd'T'HH:mm\");\n}\n\nconst { clinic, date } = $('When called').first().json;\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date || '')) {\n  return [{ json: { clinic, date, ok: false, error: 'date must be YYYY-MM-DD', free_slots: [] } }];\n}\nconst taken = new Set($input.all()\n  .filter(i => i.json.start_at && !['cancelled'].includes(i.json.status))\n  .map(i => i.json.start_at.slice(11, 16)));\nconst now = nowLocal();\nconst free = openSlots(clinic, date).filter(t => !taken.has(t) && `${date}T${t}` > now);\nconst weekday = new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });\nreturn [{ json: { clinic, date, weekday, ok: true, closed: openSlots(clinic, date).length === 0, free_slots: free } }];"
+      },
+      "id": "8f615691-8419-564c-96d3-415cc2ded0cc",
+      "name": "Free slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        40,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Appointments that day",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Appointments that day": {
+      "main": [
+        [
+          {
+            "node": "Free slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

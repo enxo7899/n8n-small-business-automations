@@ -1,0 +1,6 @@
+{
+  "booking": {"from_name": "Hannah Lewis", "from_email": "hannah.lewis@example.com", "phone": "07700 900123", "subject": "Vaccination for Luna", "message": "Hi, my cat Luna is due her annual vaccinations. Could we come in on Tuesday morning? Thanks, Hannah", "message_id": "<demo-booking-001@mail.example>"},
+  "emergency_ai": {"from_name": "Mark Owens", "from_email": "mark.owens@example.com", "phone": "07700 900456", "subject": "Dog ate something", "message": "Our labrador Max just got into the kitchen bin and ate a whole bar of dark chocolate about 20 minutes ago. He seems ok right now. Do we need to bring him in?", "message_id": "<demo-emergency-001@mail.example>"},
+  "emergency_rule_override": {"from_name": "Jo Patel", "from_email": "jo.patel@example.com", "subject": "Quick question", "message": "Just checking whether you're open tomorrow. Also my male cat Ziggy keeps going to the litter tray, straining to pee and nothing comes out, is that normal?", "message_id": "<demo-override-001@mail.example>"},
+  "question": {"from_name": "Ellie Grant", "from_email": "ellie.grant@example.com", "subject": "Prices", "message": "Hello, how much do you charge for neutering a male rabbit, and do I need to book a consultation first?", "message_id": "<demo-question-001@mail.example>"}
+}

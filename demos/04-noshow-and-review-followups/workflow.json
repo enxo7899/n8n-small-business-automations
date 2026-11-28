@@ -1,0 +1,675 @@
+{
+  "id": "sbDemo4FollowUps",
+  "name": "Demo 4 · No-show rebooking + review requests (scheduled)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 4 · No-show rebooking + review requests (runs every hour)\n- **No-shows** get a warm, no-blame rebooking message.\n- **Completed visits** (2h–7 days ago) get a short review request.\n\nThe AI only writes the wording from the facts given. Sending goes through the send-once outbox with keys like `noshow:BK-123`, and the row is flagged afterwards. If the flag update fails, the next run still can't double-send: the outbox key blocks it (belt and braces).",
+        "height": 260,
+        "width": 560
+      },
+      "id": "fd6d838b-56ee-559d-9bde-89738226ec02",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -520
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "647cd9bd-e948-5a87-8368-6c981cad4713",
+      "name": "Every hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -540,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "89bdca65-27a9-5c51-bafc-a18c264eb6a5",
+      "name": "Run now (demo)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -540,
+        200
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "5bb625bd-6ce6-5ffc-a51c-2a8f0e4973df",
+      "name": "Start",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "no_show"
+            },
+            {
+              "keyName": "noshow_followup_sent",
+              "condition": "isFalse"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "1d122773-7ecd-58ed-8ee2-18bd0b687095",
+      "name": "No-shows not yet contacted",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -100,
+        -80
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "completed"
+            },
+            {
+              "keyName": "review_request_sent",
+              "condition": "isFalse"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "08e08e59-29a1-54b0-99d8-35b981b98d99",
+      "name": "Completed visits, no review ask yet",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -100,
+        300
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a5da66f3-6313-43f9-b019-fe5fb47e1b46",
+              "leftValue": "={{ DateTime.fromISO($json.start_at) }}",
+              "rightValue": "={{ $now.minus({hours: 2}) }}",
+              "operator": {
+                "type": "dateTime",
+                "operation": "before"
+              }
+            },
+            {
+              "id": "8f2c32c6-be03-4483-989b-9b9803e94996",
+              "leftValue": "={{ DateTime.fromISO($json.start_at) }}",
+              "rightValue": "={{ $now.minus({days: 7}) }}",
+              "operator": {
+                "type": "dateTime",
+                "operation": "after"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "60bebdb0-d48e-545b-9f65-245004ec8ae5",
+      "name": "2h to 7 days after visit",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a short SMS-length email body (max 70 words) to {{ $json.client_name.split(' ')[0] }} who missed their appointment at {{ $json.clinic === 'riverside-vets' ? 'Riverside Vets' : 'BrightSmile Dental' }} on {{ DateTime.fromISO($json.start_at).toFormat('cccc d LLLL') }} at {{ $json.start_at.slice(11,16) }} (reason: {{ $json.reason }}{{ $json.clinic === 'riverside-vets' ? ', for ' + $json.patient : '' }}).\nTone: warm, no blame, assume life got in the way. Invite them to rebook by replying to this email or calling {{ $json.clinic === 'riverside-vets' ? '01632 960 123' : '01273 555 010' }}. Do not mention fees. Do not invent anything else. Sign off with the clinic name. Output only the body.",
+        "batching": {
+          "batchSize": 1,
+          "delayBetweenBatches": 4000
+        }
+      },
+      "id": "fabc8f08-7b5b-5934-a1ea-aeabec81d32e",
+      "name": "AI: write rebooking note",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        120,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a short email body (max 60 words) thanking {{ $json.client_name.split(' ')[0] }} for visiting {{ $json.clinic === 'riverside-vets' ? 'Riverside Vets with ' + $json.patient : 'BrightSmile Dental' }} on {{ DateTime.fromISO($json.start_at).toFormat('cccc d LLLL') }} ({{ $json.reason }}) and asking for a Google review at https://g.page/r/EXAMPLE/review . One sentence saying it helps a small local practice. No pressure, no incentives, no invented details. Sign off with the clinic name. Output only the body.",
+        "batching": {
+          "batchSize": 1,
+          "delayBetweenBatches": 4000
+        }
+      },
+      "id": "c98bda54-5ef5-51c9-835b-9fef9887df56",
+      "name": "AI: write review request",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        340,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "id": "d11c127e-474b-5749-87ba-1995f73cad9d",
+      "name": "Gemini 3.5 Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        120
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'noshow:' + $('No-shows not yet contacted').item.json.booking_ref }}",
+            "channel": "email",
+            "to": "={{ $('No-shows not yet contacted').item.json.client_email }}",
+            "subject": "=Sorry we missed you. Want to find another time?",
+            "body": "={{ $json.text.trim() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "137734f6-6fec-56b9-ba5e-59d97a8d6a36",
+      "name": "Send rebooking (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        420,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'review:' + $('2h to 7 days after visit').item.json.booking_ref }}",
+            "channel": "email",
+            "to": "={{ $('2h to 7 days after visit').item.json.client_email }}",
+            "subject": "=Thanks for visiting. Could you spare 30 seconds?",
+            "body": "={{ $json.text.trim() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "2b643d42-9602-5383-b0cb-06aec835be11",
+      "name": "Send review request (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "condition": "eq",
+              "keyValue": "={{ $('No-shows not yet contacted').item.json.booking_ref }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "noshow_followup_sent": true
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "noshow_followup_sent",
+              "displayName": "noshow_followup_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "4fb09c76-874b-5520-ace3-a3fa4fd07405",
+      "name": "Flag no-show contacted",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        640,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "booking_ref",
+              "condition": "eq",
+              "keyValue": "={{ $('2h to 7 days after visit').item.json.booking_ref }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "review_request_sent": true
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "review_request_sent",
+              "displayName": "review_request_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "c105f360-dd02-5416-8026-46eaaaffacd1",
+      "name": "Flag review requested",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        860,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Gemini 3.5 Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: write rebooking note",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "AI: write review request",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every hour": {
+      "main": [
+        [
+          {
+            "node": "Start",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (demo)": {
+      "main": [
+        [
+          {
+            "node": "Start",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "No-shows not yet contacted",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Completed visits, no review ask yet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No-shows not yet contacted": {
+      "main": [
+        [
+          {
+            "node": "AI: write rebooking note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: write rebooking note": {
+      "main": [
+        [
+          {
+            "node": "Send rebooking (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send rebooking (once)": {
+      "main": [
+        [
+          {
+            "node": "Flag no-show contacted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed visits, no review ask yet": {
+      "main": [
+        [
+          {
+            "node": "2h to 7 days after visit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2h to 7 days after visit": {
+      "main": [
+        [
+          {
+            "node": "AI: write review request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: write review request": {
+      "main": [
+        [
+          {
+            "node": "Send review request (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send review request (once)": {
+      "main": [
+        [
+          {
+            "node": "Flag review requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

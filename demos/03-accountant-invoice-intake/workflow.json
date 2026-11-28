@@ -1,0 +1,672 @@
+{
+  "id": "sbDemo3Invoices0",
+  "name": "Demo 3 · Accounting firm: invoice intake → validated ledger rows",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Demo 3 · Ledger & Co: supplier invoice intake\nClients email/upload PDF invoices. The flow extracts text, an AI extractor returns typed fields, then **code checks the maths** (net + VAT = total, line items = net, UK VAT rate 0/5/20%, dates) before anything reaches the ledger.\n- Clean → `ready_to_post`\n- Anything off → `needs_review` + bookkeeper notified with the reasons\n- **Same supplier + invoice number already seen → rejected as duplicate** (clients resend invoices all the time; this stops double-posting)\n\nSwap the data table for Google Sheets / Xero / QuickBooks.",
+        "height": 300,
+        "width": 600
+      },
+      "id": "3b6cb812-05ad-56f6-b95c-7ed3af19523c",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        -330
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-intake",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryPropertyName": "invoice"
+        }
+      },
+      "id": "349bfcb3-dc19-533c-8722-00f5378cced0",
+      "name": "Invoice upload webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -620,
+        100
+      ],
+      "webhookId": "ledger-invoice-intake"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "invoice0",
+        "options": {}
+      },
+      "id": "0c7f9566-5f12-5005-b404-d0a08e230a0e",
+      "name": "Extract PDF text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -400,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "text": "=Invoice text (from PDF):\n\n{{ $json.text }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"supplier_name\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"supplier_vat_number\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"invoice_number\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"invoice_date\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"YYYY-MM-DD\"\n    },\n    \"due_date\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"YYYY-MM-DD\"\n    },\n    \"currency\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"ISO code, e.g. GBP\"\n    },\n    \"net_amount\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ]\n    },\n    \"vat_amount\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ]\n    },\n    \"total_amount\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ]\n    },\n    \"line_items\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"description\": {\n            \"type\": \"string\"\n          },\n          \"quantity\": {\n            \"type\": [\n              \"number\",\n              \"null\"\n            ]\n          },\n          \"unit_price\": {\n            \"type\": [\n              \"number\",\n              \"null\"\n            ]\n          },\n          \"amount\": {\n            \"type\": [\n              \"number\",\n              \"null\"\n            ]\n          }\n        }\n      }\n    },\n    \"suggested_category\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"Software & subscriptions\",\n        \"Professional fees\",\n        \"Office & supplies\",\n        \"Utilities\",\n        \"Travel\",\n        \"Rent\",\n        \"Equipment\",\n        \"Repairs & maintenance\",\n        \"Marketing\",\n        \"Other\"\n      ]\n    }\n  },\n  \"required\": [\n    \"supplier_name\",\n    \"invoice_number\",\n    \"net_amount\",\n    \"vat_amount\",\n    \"total_amount\",\n    \"suggested_category\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You extract data from UK supplier invoices for a bookkeeping firm. Copy numbers exactly as printed (no rounding, no currency symbols). Dates as YYYY-MM-DD. If a field is not on the invoice return null; never calculate or invent a missing value. suggested_category is your best guess of the expense category from the line items."
+        }
+      },
+      "id": "7c34d821-681a-5a22-9e93-1da2ca8d013a",
+      "name": "AI: read invoice fields",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        -180,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "38c84320-6688-5dbe-a836-6e2c2f5ccd4b",
+      "name": "Gemini 3.5 Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -180,
+        320
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const x = $input.first().json.output || {};\nconst meta = $('Invoice upload webhook').first();\nconst client_firm = (meta.json.body && meta.json.body.client_firm) || 'unknown-client';\nconst file_name = (meta.binary && meta.binary.invoice0 && meta.binary.invoice0.fileName) || '';\nconst n = v => (v === null || v === undefined || v === '') ? null : Number(String(v).replace(/[^0-9.\\-]/g, ''));\nconst net = n(x.net_amount), vat = n(x.vat_amount), total = n(x.total_amount);\nconst issues = [];\nfor (const f of ['supplier_name', 'invoice_number', 'invoice_date']) if (!x[f]) issues.push(`missing ${f}`);\nif (net === null || vat === null || total === null) issues.push('missing net/VAT/total');\nelse {\n  if (Math.abs(net + vat - total) > 0.02) issues.push(`net ${net.toFixed(2)} + VAT ${vat.toFixed(2)} = ${(net + vat).toFixed(2)}, but total says ${total.toFixed(2)}`);\n  const rate = net ? Math.round((vat / net) * 1000) / 10 : 0;\n  if (![0, 5, 20].includes(Math.round(rate))) issues.push(`VAT rate works out at ${rate}% (expected 0, 5 or 20%)`);\n}\nconst lines = Array.isArray(x.line_items) ? x.line_items : [];\nif (lines.length && net !== null) {\n  const sum = lines.reduce((s, l) => s + (n(l.amount) || 0), 0);\n  if (Math.abs(sum - net) > 0.02) issues.push(`line items add up to ${sum.toFixed(2)}, net says ${net.toFixed(2)}`);\n}\nconst okDate = d => /^\\d{4}-\\d{2}-\\d{2}$/.test(d || '') && !isNaN(Date.parse(d));\nif (x.invoice_date && !okDate(x.invoice_date)) issues.push('invoice date unreadable');\nif (x.due_date && okDate(x.due_date) && okDate(x.invoice_date) && x.due_date < x.invoice_date) issues.push('due date is before invoice date');\nif (x.invoice_date && okDate(x.invoice_date) && x.invoice_date > $now.toFormat('yyyy-MM-dd')) issues.push('invoice is dated in the future');\nconst norm = s => String(s || '').toLowerCase().replace(/\\b(ltd|limited|llp|plc|inc)\\b/g, '').replace(/[^a-z0-9]/g, '');\nconst dedupe_key = `${norm(client_firm)}|${norm(x.supplier_name)}|${norm(x.invoice_number)}`;\nreturn [{ json: { dedupe_key, client_firm, file_name, supplier: x.supplier_name || '', supplier_vat_number: x.supplier_vat_number || '',\n  invoice_number: x.invoice_number || '', invoice_date: x.invoice_date || '', due_date: x.due_date || '',\n  currency: x.currency || 'GBP', net, vat, total, category: x.suggested_category || 'Other',\n  status: issues.length ? 'needs_review' : 'ready_to_post', issues: issues.join('; '), line_items: lines } }];"
+      },
+      "id": "d21f1d0a-5714-56f8-8f43-023a35f9975a",
+      "name": "Validate + dedupe key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        120,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_invoices"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "dedupe_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.dedupe_key }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "82df544d-b506-54d4-9bd1-e1606076531d",
+      "name": "Already in ledger?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        340,
+        100
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "488227ac-27e6-4113-93b5-442c34fbed5e",
+              "leftValue": "={{ $json.dedupe_key }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9338c108-5dbd-5e3f-a733-5437fd45ff53",
+      "name": "Duplicate invoice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'duplicate_rejected', message: 'This invoice (' + $json.supplier + ' #' + $json.invoice_number + ') was already received on ' + $json.createdAt.slice(0,10) + ' and is ' + $json.status + '. Not posted again.', first_seen_file: $json.file_name } }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "4659643b-bad0-5090-b6e9-5d6b1a3a7c5d",
+      "name": "Reply: duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        800,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "dedupe_key": "={{ $('Validate + dedupe key').item.json.dedupe_key }}",
+            "client_firm": "={{ $('Validate + dedupe key').item.json.client_firm }}",
+            "supplier": "={{ $('Validate + dedupe key').item.json.supplier }}",
+            "supplier_vat_number": "={{ $('Validate + dedupe key').item.json.supplier_vat_number }}",
+            "invoice_number": "={{ $('Validate + dedupe key').item.json.invoice_number }}",
+            "invoice_date": "={{ $('Validate + dedupe key').item.json.invoice_date }}",
+            "due_date": "={{ $('Validate + dedupe key').item.json.due_date }}",
+            "currency": "={{ $('Validate + dedupe key').item.json.currency }}",
+            "net": "={{ $('Validate + dedupe key').item.json.net }}",
+            "vat": "={{ $('Validate + dedupe key').item.json.vat }}",
+            "total": "={{ $('Validate + dedupe key').item.json.total }}",
+            "category": "={{ $('Validate + dedupe key').item.json.category }}",
+            "status": "={{ $('Validate + dedupe key').item.json.status }}",
+            "issues": "={{ $('Validate + dedupe key').item.json.issues }}",
+            "file_name": "={{ $('Validate + dedupe key').item.json.file_name }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "dedupe_key",
+              "displayName": "dedupe_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "client_firm",
+              "displayName": "client_firm",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier",
+              "displayName": "supplier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "supplier_vat_number",
+              "displayName": "supplier_vat_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "due_date",
+              "displayName": "due_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "net",
+              "displayName": "net",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "vat",
+              "displayName": "vat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "issues",
+              "displayName": "issues",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "file_name",
+              "displayName": "file_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "72c19ec6-4aad-5048-946d-de57bd6a207a",
+      "name": "Add to ledger table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        180
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "33070124-0f3a-4843-907c-c3574a8256d9",
+              "leftValue": "={{ $('Validate + dedupe key').item.json.status }}",
+              "rightValue": "needs_review",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "68fe0911-3935-57a4-84e1-7c632460cee1",
+      "name": "Needs review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1020,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'invoice-review:' + $('Validate + dedupe key').item.json.dedupe_key }}",
+            "channel": "email",
+            "to": "bookkeeping@ledgerandco.example",
+            "subject": "=Invoice needs review: {{ $('Validate + dedupe key').item.json.supplier }} #{{ $('Validate + dedupe key').item.json.invoice_number }} ({{ $('Validate + dedupe key').item.json.client_firm }})",
+            "body": "=The invoice from {{ $('Validate + dedupe key').item.json.supplier }} (#{{ $('Validate + dedupe key').item.json.invoice_number }}, {{ $('Validate + dedupe key').item.json.currency }} {{ $('Validate + dedupe key').item.json.total }}) for {{ $('Validate + dedupe key').item.json.client_firm }} was NOT posted because:\n- {{ $('Validate + dedupe key').item.json.issues.split('; ').join('\\n- ') }}\n\nFile: {{ $('Validate + dedupe key').item.json.file_name }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "50728107-f3db-5cf0-a532-8de78da99dea",
+      "name": "Notify bookkeeper",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1240,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: $('Validate + dedupe key').item.json.status, issues: $('Validate + dedupe key').item.json.issues ? $('Validate + dedupe key').item.json.issues.split('; ') : [], invoice: { supplier: $('Validate + dedupe key').item.json.supplier, invoice_number: $('Validate + dedupe key').item.json.invoice_number, invoice_date: $('Validate + dedupe key').item.json.invoice_date, due_date: $('Validate + dedupe key').item.json.due_date, currency: $('Validate + dedupe key').item.json.currency, net: $('Validate + dedupe key').item.json.net, vat: $('Validate + dedupe key').item.json.vat, total: $('Validate + dedupe key').item.json.total, category: $('Validate + dedupe key').item.json.category, line_items: $('Validate + dedupe key').item.json.line_items } } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "4f6678b2-c7ad-5ee3-add1-4080083cf916",
+      "name": "Reply: result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1460,
+        180
+      ]
+    }
+  ],
+  "connections": {
+    "Gemini 3.5 Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: read invoice fields",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice upload webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF text": {
+      "main": [
+        [
+          {
+            "node": "AI: read invoice fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: read invoice fields": {
+      "main": [
+        [
+          {
+            "node": "Validate + dedupe key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + dedupe key": {
+      "main": [
+        [
+          {
+            "node": "Already in ledger?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already in ledger?": {
+      "main": [
+        [
+          {
+            "node": "Duplicate invoice?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate invoice?": {
+      "main": [
+        [
+          {
+            "node": "Reply: duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add to ledger table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add to ledger table": {
+      "main": [
+        [
+          {
+            "node": "Needs review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs review?": {
+      "main": [
+        [
+          {
+            "node": "Notify bookkeeper",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply: result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify bookkeeper": {
+      "main": [
+        [
+          {
+            "node": "Reply: result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

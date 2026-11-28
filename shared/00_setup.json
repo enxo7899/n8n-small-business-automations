@@ -1,0 +1,595 @@
+{
+  "id": "sbSetupTables001",
+  "name": "00 · Setup: create data tables + seed demo data",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Run me once\nCreates the data tables every demo uses (skips any that already exist), then seeds the dental FAQ and some past appointments for the follow-up demo.\n\nIn production these tables would usually be Postgres/Airtable/Google Sheets; data tables keep the demo self-contained.",
+        "height": 240,
+        "width": 380
+      },
+      "id": "0684f0fe-9245-5c3c-999e-3ca4870a323d",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        -220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "3fb72558-9c02-5c26-aae9-19e5322fe60c",
+      "name": "Run setup",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -380,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_appointments",
+        "columns": {
+          "column": [
+            {
+              "name": "booking_ref",
+              "type": "string"
+            },
+            {
+              "name": "clinic",
+              "type": "string"
+            },
+            {
+              "name": "start_at",
+              "type": "string"
+            },
+            {
+              "name": "end_at",
+              "type": "string"
+            },
+            {
+              "name": "client_name",
+              "type": "string"
+            },
+            {
+              "name": "client_email",
+              "type": "string"
+            },
+            {
+              "name": "client_phone",
+              "type": "string"
+            },
+            {
+              "name": "patient",
+              "type": "string"
+            },
+            {
+              "name": "reason",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "source",
+              "type": "string"
+            },
+            {
+              "name": "idempotency_key",
+              "type": "string"
+            },
+            {
+              "name": "noshow_followup_sent",
+              "type": "boolean"
+            },
+            {
+              "name": "review_request_sent",
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "374bca31-c2f8-5684-abb2-16ca59a470f4",
+      "name": "Create sb_appointments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -160,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_processed_events",
+        "columns": {
+          "column": [
+            {
+              "name": "event_key",
+              "type": "string"
+            },
+            {
+              "name": "workflow",
+              "type": "string"
+            },
+            {
+              "name": "result",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "e5758ba3-e641-55c3-8581-500187002ee0",
+      "name": "Create sb_processed_events",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        60,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_outbox",
+        "columns": {
+          "column": [
+            {
+              "name": "idempotency_key",
+              "type": "string"
+            },
+            {
+              "name": "channel",
+              "type": "string"
+            },
+            {
+              "name": "to",
+              "type": "string"
+            },
+            {
+              "name": "subject",
+              "type": "string"
+            },
+            {
+              "name": "body",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "d0edea81-20ec-58a4-8ef1-16e89dbce683",
+      "name": "Create sb_outbox",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        280,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_error_log",
+        "columns": {
+          "column": [
+            {
+              "name": "workflow_name",
+              "type": "string"
+            },
+            {
+              "name": "node",
+              "type": "string"
+            },
+            {
+              "name": "message",
+              "type": "string"
+            },
+            {
+              "name": "execution_id",
+              "type": "string"
+            },
+            {
+              "name": "execution_url",
+              "type": "string"
+            },
+            {
+              "name": "mode",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "1150df9b-959c-5442-a8b1-d8c92faa5966",
+      "name": "Create sb_error_log",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        500,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_invoices",
+        "columns": {
+          "column": [
+            {
+              "name": "dedupe_key",
+              "type": "string"
+            },
+            {
+              "name": "client_firm",
+              "type": "string"
+            },
+            {
+              "name": "supplier",
+              "type": "string"
+            },
+            {
+              "name": "supplier_vat_number",
+              "type": "string"
+            },
+            {
+              "name": "invoice_number",
+              "type": "string"
+            },
+            {
+              "name": "invoice_date",
+              "type": "string"
+            },
+            {
+              "name": "due_date",
+              "type": "string"
+            },
+            {
+              "name": "currency",
+              "type": "string"
+            },
+            {
+              "name": "net",
+              "type": "number"
+            },
+            {
+              "name": "vat",
+              "type": "number"
+            },
+            {
+              "name": "total",
+              "type": "number"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "issues",
+              "type": "string"
+            },
+            {
+              "name": "file_name",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "fec6075c-8113-593f-8533-c1ff301bd0d5",
+      "name": "Create sb_invoices",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "sb_clinic_faq",
+        "columns": {
+          "column": [
+            {
+              "name": "topic",
+              "type": "string"
+            },
+            {
+              "name": "answer",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "b0db3ef5-1b4d-517e-bc25-8f226370b6f7",
+      "name": "Create sb_clinic_faq",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  ['opening hours', 'Mon, Tue, Thu 8:30-17:00; Wed late clinic 8:30-19:00; Fri 8:30-15:00; closed weekends.'],\n  ['address and parking', '14 Harbour Street, Brighton BN1 2AB. Two free patient spaces behind the building; pay-and-display on Harbour Street.'],\n  ['new patient check-up', 'New patient exam with X-rays is £65 and takes 30 minutes. Please arrive 10 minutes early to fill in a medical history form.'],\n  ['hygienist', 'Hygienist appointments are £58 for 30 minutes. Book as reason \"hygienist\".'],\n  ['emergencies', 'Dental pain or swelling: call 01273 555 010 and we keep same-day emergency slots. Out of hours call NHS 111. Facial swelling with difficulty breathing or swallowing: call 999.'],\n  ['cancellation policy', 'Please give 24 hours notice to cancel or move an appointment. Missed appointments without notice may be charged £25.'],\n  ['payment', 'We take card, Apple Pay and Google Pay. Payment plans available for treatment over £500 (ask reception).'],\n  ['nhs', 'We are a private practice and do not offer NHS treatment.'],\n].map(([topic, answer]) => ({ json: { topic, answer } }));"
+      },
+      "id": "34091051-b4da-5c82-a52f-a9b96fc78088",
+      "name": "FAQ rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_clinic_faq"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "topic",
+              "condition": "eq",
+              "keyValue": "={{ $json.topic }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "topic": "={{ $json.topic }}",
+            "answer": "={{ $json.answer }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "topic",
+              "displayName": "topic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "answer",
+              "displayName": "answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "55a7eb00-cb1e-5bbb-9724-f8bac13c609d",
+      "name": "Seed FAQ (upsert by topic)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function fnv(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(36).toUpperCase().padStart(7, '0');\n}\n\n// Appointments from the last two days so Demo 4 has something to follow up on.\nconst d = (offsetDays, hhmm) => $now.minus({ days: offsetDays }).toFormat('yyyy-MM-dd') + 'T' + hhmm;\nconst rows = [\n  ['riverside-vets', 1, '10:00', 'Sarah Collins', 'sarah.collins@example.com', 'Biscuit (dog)', 'Vaccination booster', 'no_show'],\n  ['riverside-vets', 1, '11:30', 'Tom Price', 'tom.price@example.com', 'Mittens (cat)', 'Dental check', 'completed'],\n  ['brightsmile-dental', 2, '09:00', 'Aisha Khan', 'aisha.khan@example.com', 'Aisha Khan', 'Hygienist', 'completed'],\n  ['brightsmile-dental', 1, '15:30', 'Jamie Reid', 'jamie.reid@example.com', 'Jamie Reid', 'New patient check-up', 'no_show'],\n  ['brightsmile-dental', 1, '16:00', 'Priya Shah', 'priya.shah@example.com', 'Priya Shah', 'Filling', 'cancelled'],\n];\nreturn rows.map(([clinic, ago, t, name, email, patient, reason, status]) => {\n  const start = d(ago, t);\n  const key = `seed:${clinic}:${start}`;\n  return { json: { booking_ref: 'BK-' + fnv(key), clinic, start_at: start, end_at: start, client_name: name,\n    client_email: email, client_phone: '', patient, reason, status, source: 'seed', idempotency_key: key,\n    noshow_followup_sent: false, review_request_sent: false } };\n});"
+      },
+      "id": "dc8ba9a9-8ca7-5afa-8f1c-a0b4e13ea0e4",
+      "name": "Past appointments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "idempotency_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "5e67ce2c-a824-5fd2-83ed-a4b19beabf02",
+      "name": "Seed appointments (upsert by key)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        240
+      ]
+    }
+  ],
+  "connections": {
+    "Run setup": {
+      "main": [
+        [
+          {
+            "node": "Create sb_appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_appointments": {
+      "main": [
+        [
+          {
+            "node": "Create sb_processed_events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_processed_events": {
+      "main": [
+        [
+          {
+            "node": "Create sb_outbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_outbox": {
+      "main": [
+        [
+          {
+            "node": "Create sb_error_log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_error_log": {
+      "main": [
+        [
+          {
+            "node": "Create sb_invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_invoices": {
+      "main": [
+        [
+          {
+            "node": "Create sb_clinic_faq",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create sb_clinic_faq": {
+      "main": [
+        [
+          {
+            "node": "FAQ rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Past appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FAQ rows": {
+      "main": [
+        [
+          {
+            "node": "Seed FAQ (upsert by topic)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Past appointments": {
+      "main": [
+        [
+          {
+            "node": "Seed appointments (upsert by key)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

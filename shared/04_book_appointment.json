@@ -1,0 +1,763 @@
+{
+  "id": "sbBookAppt000001",
+  "name": "04 · Book appointment (validated, idempotent)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Book appointment (the only way anything gets booked)\n1. **Idempotency:** same key → returns the existing booking, never a second one.\n2. **Validation in code, not in the prompt:** date format, opening hours, not in the past, slot still free, email looks real.\n3. Writes the booking, then sends the confirmation through the send-once outbox (key `confirm:<booking_ref>`).\n\nIf the slot is gone it returns the nearest free alternatives instead of failing, so the AI can offer them.",
+        "height": 280,
+        "width": 520
+      },
+      "id": "a0cd4ee8-1f4e-55ec-9f23-7e9508c1d374",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -340
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "clinic"
+            },
+            {
+              "name": "date"
+            },
+            {
+              "name": "time"
+            },
+            {
+              "name": "client_name"
+            },
+            {
+              "name": "client_email"
+            },
+            {
+              "name": "client_phone"
+            },
+            {
+              "name": "patient"
+            },
+            {
+              "name": "reason"
+            },
+            {
+              "name": "source"
+            },
+            {
+              "name": "idempotency_key"
+            }
+          ]
+        }
+      },
+      "id": "8cc7afca-fbbe-5241-ac05-cea329a5213a",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -500,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function fnv(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(36).toUpperCase().padStart(7, '0');\n}\n\nconst r = $input.first().json;\nconst s = v => (v === undefined || v === null) ? '' : String(v).trim();\nconst date = s(r.date), time = s(r.time).slice(0, 5), clinic = s(r.clinic).toLowerCase();\nconst email = s(r.client_email).toLowerCase();\nconst start_at = `${date}T${time}`;\nconst idempotency_key = s(r.idempotency_key) || `auto:${clinic}:${email}:${start_at}`;\nreturn [{ json: { clinic, date, time, start_at, client_name: s(r.client_name), client_email: email,\n  client_phone: s(r.client_phone), patient: s(r.patient) || s(r.client_name), reason: s(r.reason),\n  source: s(r.source) || 'unknown', idempotency_key, booking_ref: 'BK-' + fnv(idempotency_key) } }];"
+      },
+      "id": "29f7022f-a132-54c7-a201-9eff95f22040",
+      "name": "Normalise request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -280,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "idempotency_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "35a24ee4-e664-5ee1-9e2b-2446f051a695",
+      "name": "Booking with this key?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -60,
+        80
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "79e22004-7a39-4e6f-a0c7-5fbaa2986498",
+              "leftValue": "={{ $json.booking_ref }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3042031d-976b-56ae-8b79-83133ef4cbb2",
+      "name": "Already booked?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        160,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "status",
+              "type": "string",
+              "value": "already_booked"
+            },
+            {
+              "id": "e2",
+              "name": "booking_ref",
+              "type": "string",
+              "value": "={{ $json.booking_ref }}"
+            },
+            {
+              "id": "e3",
+              "name": "start_at",
+              "type": "string",
+              "value": "={{ $json.start_at }}"
+            },
+            {
+              "id": "e4",
+              "name": "message",
+              "type": "string",
+              "value": "This request was already booked earlier; no second booking was made."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2f962de-0c83-5b8f-ad05-ebe528b4de36",
+      "name": "Return existing booking",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        400,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "clinic",
+              "condition": "eq",
+              "keyValue": "={{ $('Normalise request').item.json.clinic }}"
+            },
+            {
+              "keyName": "start_at",
+              "condition": "like",
+              "keyValue": "={{ $('Normalise request').item.json.date }}T"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "8b1a5c1c-9c13-584c-adc0-bb0b3d23af22",
+      "name": "Appointments that day",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        400,
+        160
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Opening hours per clinic. 0 = Sunday. Slots are 30 minutes.\nconst HOURS = {\n  'riverside-vets':   { 1:['09:00','17:30'], 2:['09:00','17:30'], 3:['09:00','17:30'], 4:['09:00','17:30'], 5:['09:00','17:30'], 6:['09:00','13:00'] },\n  'brightsmile-dental': { 1:['08:30','17:00'], 2:['08:30','17:00'], 3:['08:30','19:00'], 4:['08:30','17:00'], 5:['08:30','15:00'] },\n};\nconst SLOT_MIN = 30;\nconst toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };\nconst toHHMM = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');\nfunction openSlots(clinic, date) {\n  const hours = HOURS[clinic];\n  if (!hours) throw new Error(`Unknown clinic \"${clinic}\"`);\n  const day = new Date(date + 'T12:00:00Z').getUTCDay();\n  const h = hours[day];\n  if (!h) return [];\n  const out = [];\n  for (let m = toMin(h[0]); m + SLOT_MIN <= toMin(h[1]); m += SLOT_MIN) out.push(toHHMM(m));\n  return out;\n}\nfunction nowLocal() { // clinic-local \"YYYY-MM-DDTHH:MM\" (workflow timezone = Europe/London)\n  return $now.toFormat(\"yyyy-MM-dd'T'HH:mm\");\n}\n\nconst r = $('Normalise request').first().json;\nconst problems = [];\nif (!HOURS[r.clinic]) problems.push(`unknown clinic \"${r.clinic}\"`);\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(r.date)) problems.push('date must be YYYY-MM-DD');\nif (!/^\\d{2}:\\d{2}$/.test(r.time)) problems.push('time must be HH:MM (24h)');\nif (!r.client_name) problems.push('client name is required');\nif (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(r.client_email)) problems.push('a valid email is required');\nlet alternatives = [];\nif (!problems.length) {\n  const taken = new Set($input.all().filter(i => i.json.start_at && i.json.status !== 'cancelled')\n    .map(i => i.json.start_at.slice(11, 16)));\n  const slots = openSlots(r.clinic, r.date);\n  const free = slots.filter(t => !taken.has(t) && `${r.date}T${t}` > nowLocal());\n  if (!slots.length) problems.push(`the clinic is closed on ${r.date}`);\n  else if (!slots.includes(r.time)) problems.push(`${r.time} is not a bookable slot (opening hours ${slots[0]}-${slots[slots.length-1]}, every 30 min)`);\n  else if (r.start_at <= nowLocal()) problems.push('that time is in the past');\n  else if (taken.has(r.time)) problems.push(`${r.time} on ${r.date} is already taken`);\n  // nearest alternatives to the requested time\n  alternatives = free.sort((a, b) => Math.abs(toMin(a) - toMin(r.time || '12:00')) - Math.abs(toMin(b) - toMin(r.time || '12:00'))).slice(0, 3).sort();\n}\nconst end = problems.length ? '' : `${r.date}T${toHHMM(toMin(r.time) + SLOT_MIN)}`;\nreturn [{ json: { ...r, end_at: end, ok: problems.length === 0, problems, alternatives } }];"
+      },
+      "id": "928bb720-bf61-590e-b43a-ad16f42db4c6",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        620,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9fda567c-104b-4428-91a5-711ad75ed960",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ceac7abe-6fdd-52a5-a523-a1231f843b8e",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "j1",
+              "name": "status",
+              "type": "string",
+              "value": "rejected"
+            },
+            {
+              "id": "j2",
+              "name": "problems",
+              "type": "array",
+              "value": "={{ $json.problems }}"
+            },
+            {
+              "id": "j3",
+              "name": "alternatives",
+              "type": "array",
+              "value": "={{ $json.alternatives }}"
+            },
+            {
+              "id": "j4",
+              "name": "date",
+              "type": "string",
+              "value": "={{ $json.date }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f3a80340-9daa-53f9-9fc1-84dd8ab5d936",
+      "name": "Return rejection + alternatives",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1060,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sb_appointments"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "booking_ref": "={{ $json.booking_ref }}",
+            "clinic": "={{ $json.clinic }}",
+            "start_at": "={{ $json.start_at }}",
+            "end_at": "={{ $json.end_at }}",
+            "client_name": "={{ $json.client_name }}",
+            "client_email": "={{ $json.client_email }}",
+            "client_phone": "={{ $json.client_phone }}",
+            "patient": "={{ $json.patient }}",
+            "reason": "={{ $json.reason }}",
+            "source": "={{ $json.source }}",
+            "idempotency_key": "={{ $json.idempotency_key }}",
+            "status": "confirmed",
+            "noshow_followup_sent": false,
+            "review_request_sent": false
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "booking_ref",
+              "displayName": "booking_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "start_at",
+              "displayName": "start_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "end_at",
+              "displayName": "end_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "client_name",
+              "displayName": "client_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "client_phone",
+              "displayName": "client_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "patient",
+              "displayName": "patient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "noshow_followup_sent",
+              "displayName": "noshow_followup_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "review_request_sent",
+              "displayName": "review_request_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "1e8abaa5-3840-5d0d-80f5-47c389fbf983",
+      "name": "Insert booking",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1060,
+        60
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'confirm:' + $('Validate').item.json.booking_ref }}",
+            "channel": "email",
+            "to": "={{ $('Validate').item.json.client_email }}",
+            "subject": "=Booking confirmed: {{ DateTime.fromISO($('Validate').item.json.start_at).toFormat('ccc d LLL, HH:mm') }} ({{ $('Validate').item.json.booking_ref }})",
+            "body": "=Hi {{ $('Validate').item.json.client_name.split(' ')[0] }},\n\nYou're booked in at {{ $('Validate').item.json.clinic === 'riverside-vets' ? 'Riverside Vets' : 'BrightSmile Dental' }} on {{ DateTime.fromISO($('Validate').item.json.start_at).toFormat('cccc d LLLL') }} at {{ $('Validate').item.json.time }}{{ $('Validate').item.json.patient && $('Validate').item.json.patient !== $('Validate').item.json.client_name ? ' for ' + $('Validate').item.json.patient : '' }}.\nReason: {{ $('Validate').item.json.reason }}\nReference: {{ $('Validate').item.json.booking_ref }}\n\nNeed to change it? Just reply to this email (24 hours notice please).\n"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "0315208f-f35e-523e-b7cf-0cec84b1c93d",
+      "name": "Send confirmation (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1280,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b1",
+              "name": "status",
+              "type": "string",
+              "value": "booked"
+            },
+            {
+              "id": "b2",
+              "name": "booking_ref",
+              "type": "string",
+              "value": "={{ $('Validate').item.json.booking_ref }}"
+            },
+            {
+              "id": "b3",
+              "name": "start_at",
+              "type": "string",
+              "value": "={{ $('Validate').item.json.start_at }}"
+            },
+            {
+              "id": "b4",
+              "name": "confirmation",
+              "type": "string",
+              "value": "={{ $json.status }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f281ccfc-6922-5bfa-80c7-33a104b2c532",
+      "name": "Return booking",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1500,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Normalise request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise request": {
+      "main": [
+        [
+          {
+            "node": "Booking with this key?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking with this key?": {
+      "main": [
+        [
+          {
+            "node": "Already booked?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already booked?": {
+      "main": [
+        [
+          {
+            "node": "Return existing booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Appointments that day",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Appointments that day": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Insert booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return rejection + alternatives",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert booking": {
+      "main": [
+        [
+          {
+            "node": "Send confirmation (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send confirmation (once)": {
+      "main": [
+        [
+          {
+            "node": "Return booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
