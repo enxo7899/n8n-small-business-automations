@@ -1,0 +1,1172 @@
+{
+  "id": "hubAdminApi00001",
+  "name": "Hub 06 · Admin API (onboard tenant, replay dead letters, run worker)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Hub 06 · Admin API (header `x-admin-key`)\n`POST /webhook/hub/admin` with `action`:\n- `tenants` → onboard a client in one call: validates config, generates API + staff keys, stores only their hashes, returns the keys **once**.\n- `replay` + `job_id` → move a dead-letter job back to the queue.\n- `run-worker` / `run-sla` → run the worker or SLA monitor now (ops + tests).",
+        "height": 220,
+        "width": 640
+      },
+      "id": "30584a85-e2e3-5627-971b-5d4c5fcff6f5",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -760,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hub/admin",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9f766abc-b687-522a-b46a-7a8d76cf1c96",
+      "name": "POST /hub/admin",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -740,
+        40
+      ],
+      "webhookId": "hub-admin"
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.headers['x-admin-key'] || '' }}",
+        "dataPropertyName": "key_hash",
+        "encoding": "hex"
+      },
+      "id": "9bac778a-6e2d-5fe2-a83e-441095f23862",
+      "name": "Hash admin key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_settings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "key",
+              "condition": "eq",
+              "keyValue": "admin_key_hash"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "8d1e89c9-c0bf-5b50-8450-e13879288485",
+      "name": "Stored admin hash",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -300,
+        40
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5b0b80b-fce2-4490-9620-88a74b9cbe76",
+              "leftValue": "={{ !!$json.value && $json.value === $('Hash admin key').item.json.key_hash }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b91b7aad-461a-5b80-8b5e-fd08b6f7f048",
+      "name": "Admin?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -80,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'unauthorised' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "b06acb64-8226-56b8-b87c-9e13bbfcffe8",
+      "name": "401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        140,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e6259960-ed5d-41d3-96d6-ab22d761f6b5",
+                    "leftValue": "={{ $('POST /hub/admin').item.json.body.action }}",
+                    "rightValue": "tenants",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tenants"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "e869ed0d-a221-4b71-b4a9-8c9bfea9b54a",
+                    "leftValue": "={{ $('POST /hub/admin').item.json.body.action }}",
+                    "rightValue": "replay",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "replay"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "99b8dbf1-0732-4c1c-ab61-07ace6635a81",
+                    "leftValue": "={{ $('POST /hub/admin').item.json.body.action }}",
+                    "rightValue": "run-worker",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "run-worker"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "91a94087-87c1-4e5e-a56b-c680fc56df1d",
+                    "leftValue": "={{ $('POST /hub/admin').item.json.body.action }}",
+                    "rightValue": "run-sla",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "run-sla"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "unknown"
+        }
+      },
+      "id": "fb561e5a-f755-5d3c-815e-1d8964780e36",
+      "name": "Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        140,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'unknown_action' } }}",
+        "options": {
+          "responseCode": 404
+        }
+      },
+      "id": "af310c9f-799c-53c2-b822-74577721e80c",
+      "name": "404 Unknown action",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        380,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $('POST /hub/admin').first().json.body || {};\nconst s = v => String(v || '').trim();\nconst tenant_id = s(b.tenant_id).toLowerCase();\nconst problems = [];\nif (!/^[a-z0-9-]{3,40}$/.test(tenant_id)) problems.push('tenant_id: 3-40 chars, a-z 0-9 -');\nif (!s(b.name)) problems.push('name required');\nif (!['vet', 'dental', 'accounting', 'other'].includes(s(b.vertical))) problems.push('vertical: vet | dental | accounting | other');\nif (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(s(b.staff_email))) problems.push('staff_email required');\ntry { new RegExp(s(b.red_flags) || 'x'); } catch (e) { problems.push('red_flags is not a valid regex'); }\nreturn [{ json: { problems, tenant: { tenant_id, name: s(b.name), vertical: s(b.vertical), diary_id: s(b.diary_id),\n  status: 'active', rate_limit_per_min: Number(b.rate_limit_per_min || 20), daily_token_budget: Number(b.daily_token_budget || 50000),\n  sla_minutes_urgent: Number(b.sla_minutes_urgent || 30), sla_minutes_normal: Number(b.sla_minutes_normal || 480),\n  approval_categories: s(b.approval_categories) || 'complaint,refund_request', red_flags: s(b.red_flags) || 'zzzz-never',\n  emergency_message: s(b.emergency_message) || 'Please call us now.', tone: s(b.tone) || 'friendly and professional',\n  staff_email: s(b.staff_email).toLowerCase(), owner_email: s(b.owner_email || b.staff_email).toLowerCase() } } }];"
+      },
+      "id": "a4e84ceb-0994-53eb-b7ee-b8ffd4290c7a",
+      "name": "Validate tenant config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "05a7c0cb-3af7-4aa3-ad80-8e8723e45912",
+              "leftValue": "={{ $json.problems.length === 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "782f82a8-2222-5d05-8fe9-e6c3295715ff",
+      "name": "Config valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        600,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'invalid_config', problems: $json.problems } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "5725a08d-d178-5b95-86b8-5a81ee8be924",
+      "name": "400 Invalid config",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        820,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.tenant.tenant_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "5a4abdb5-0b5b-5c8d-9e73-56748662ba47",
+      "name": "Tenant exists?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        820,
+        -320
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e686a263-e18a-4d4e-a950-0ae5cdce7d0c",
+              "leftValue": "={{ !$json.tenant_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "34bc6132-968e-5c4f-9b6c-51b41b19941a",
+      "name": "New tenant?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'tenant_exists' } }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "af77a08c-b63b-5ec9-84f8-bd18f8786913",
+      "name": "409 Exists",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1260,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "action": "generate",
+        "dataPropertyName": "api_key",
+        "encodingType": "hex",
+        "stringLength": 40
+      },
+      "id": "19151ca8-64ed-538c-8f5d-7d5256ffc561",
+      "name": "Generate API key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "action": "generate",
+        "dataPropertyName": "staff_key",
+        "encodingType": "hex",
+        "stringLength": 40
+      },
+      "id": "185a6b43-3151-58fe-b602-ba358615199e",
+      "name": "Generate staff key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1480,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.api_key }}",
+        "dataPropertyName": "api_key_hash",
+        "encoding": "hex"
+      },
+      "id": "89f502e0-d0c9-54c7-9fb2-5c785c71ace5",
+      "name": "Hash new API key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1700,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.staff_key }}",
+        "dataPropertyName": "staff_key_hash",
+        "encoding": "hex"
+      },
+      "id": "0a782ba4-176a-58ba-b6e6-a595edd7e868",
+      "name": "Hash new staff key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tenant_id": "={{ $('Validate tenant config').item.json.tenant.tenant_id }}",
+            "name": "={{ $('Validate tenant config').item.json.tenant.name }}",
+            "vertical": "={{ $('Validate tenant config').item.json.tenant.vertical }}",
+            "diary_id": "={{ $('Validate tenant config').item.json.tenant.diary_id }}",
+            "status": "={{ $('Validate tenant config').item.json.tenant.status }}",
+            "rate_limit_per_min": "={{ $('Validate tenant config').item.json.tenant.rate_limit_per_min }}",
+            "daily_token_budget": "={{ $('Validate tenant config').item.json.tenant.daily_token_budget }}",
+            "sla_minutes_urgent": "={{ $('Validate tenant config').item.json.tenant.sla_minutes_urgent }}",
+            "sla_minutes_normal": "={{ $('Validate tenant config').item.json.tenant.sla_minutes_normal }}",
+            "approval_categories": "={{ $('Validate tenant config').item.json.tenant.approval_categories }}",
+            "red_flags": "={{ $('Validate tenant config').item.json.tenant.red_flags }}",
+            "emergency_message": "={{ $('Validate tenant config').item.json.tenant.emergency_message }}",
+            "tone": "={{ $('Validate tenant config').item.json.tenant.tone }}",
+            "staff_email": "={{ $('Validate tenant config').item.json.tenant.staff_email }}",
+            "owner_email": "={{ $('Validate tenant config').item.json.tenant.owner_email }}",
+            "api_key_hash": "={{ $json.api_key_hash }}",
+            "staff_key_hash": "={{ $json.staff_key_hash }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "vertical",
+              "displayName": "vertical",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "diary_id",
+              "displayName": "diary_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "rate_limit_per_min",
+              "displayName": "rate_limit_per_min",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "daily_token_budget",
+              "displayName": "daily_token_budget",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sla_minutes_urgent",
+              "displayName": "sla_minutes_urgent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sla_minutes_normal",
+              "displayName": "sla_minutes_normal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "approval_categories",
+              "displayName": "approval_categories",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "red_flags",
+              "displayName": "red_flags",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "emergency_message",
+              "displayName": "emergency_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tone",
+              "displayName": "tone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "staff_email",
+              "displayName": "staff_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "owner_email",
+              "displayName": "owner_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "api_key_hash",
+              "displayName": "api_key_hash",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "staff_key_hash",
+              "displayName": "staff_key_hash",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "af65150c-8e82-5f99-93ef-47c7fa57d457",
+      "name": "Insert tenant",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2140,
+        -400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'created', tenant_id: $json.tenant_id, intake_url: '/webhook/hub/intake/' + $json.tenant_id, api_key: $('Generate staff key').item.json.api_key, staff_key: $('Generate staff key').item.json.staff_key, note: 'Store these keys now. Only their hashes are kept.' } }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "id": "07ba775b-ed84-5d56-99e7-1f6ccbe4892f",
+      "name": "201 Tenant created",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2360,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $('POST /hub/admin').item.json.body.job_id || 'none' }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "dead"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "queued",
+            "attempts": 0,
+            "chaos": "",
+            "last_error": "",
+            "available_at": "={{ $now.toUTC().toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "attempts",
+              "displayName": "attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "chaos",
+              "displayName": "chaos",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_error",
+              "displayName": "last_error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "available_at",
+              "displayName": "available_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "188d56ef-2350-540b-a2ca-cf6b59258ca1",
+      "name": "Requeue dead letter",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        380,
+        60
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.job_id ? { status: 'requeued', job_id: $json.job_id } : { error: 'not_a_dead_letter' } }}",
+        "options": {}
+      },
+      "id": "b7db9810-2534-5882-9fff-133b4bb19b15",
+      "name": "Replay result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        600,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "hubWorker0000001",
+          "cachedResultName": "Hub 02 · Queue worker (claim, lease, retry, dead-letter)",
+          "cachedResultUrl": "/workflow/hubWorker0000001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "6f8e5a93-df83-5f75-8f9c-e613a0f5ef04",
+      "name": "Run worker",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        380,
+        220
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'worker_ran', claimed: $json.claimed ?? 0 } }}",
+        "options": {}
+      },
+      "id": "6ff7c310-2967-5dc4-8525-0ded9d94e774",
+      "name": "Worker result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        600,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "hubSlaMonitor001",
+          "cachedResultName": "Hub 05 · SLA monitor (escalate overdue tasks)",
+          "cachedResultUrl": "/workflow/hubSlaMonitor001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "95316b25-2885-5d7c-929a-e1c5884543b5",
+      "name": "Run SLA monitor",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        380,
+        340
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'sla_ran', escalated: $input.all().filter(i => i.json.job_id).length } }}",
+        "options": {}
+      },
+      "id": "27e4e23e-c93e-541e-a5ac-08b56dd3e9e9",
+      "name": "SLA result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        600,
+        340
+      ]
+    }
+  ],
+  "connections": {
+    "POST /hub/admin": {
+      "main": [
+        [
+          {
+            "node": "Hash admin key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash admin key": {
+      "main": [
+        [
+          {
+            "node": "Stored admin hash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stored admin hash": {
+      "main": [
+        [
+          {
+            "node": "Admin?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Admin?": {
+      "main": [
+        [
+          {
+            "node": "Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action": {
+      "main": [
+        [
+          {
+            "node": "Validate tenant config",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Requeue dead letter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run worker",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run SLA monitor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "404 Unknown action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate tenant config": {
+      "main": [
+        [
+          {
+            "node": "Config valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config valid?": {
+      "main": [
+        [
+          {
+            "node": "Tenant exists?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "400 Invalid config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tenant exists?": {
+      "main": [
+        [
+          {
+            "node": "New tenant?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New tenant?": {
+      "main": [
+        [
+          {
+            "node": "Generate API key",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "409 Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate API key": {
+      "main": [
+        [
+          {
+            "node": "Generate staff key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate staff key": {
+      "main": [
+        [
+          {
+            "node": "Hash new API key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash new API key": {
+      "main": [
+        [
+          {
+            "node": "Hash new staff key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash new staff key": {
+      "main": [
+        [
+          {
+            "node": "Insert tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert tenant": {
+      "main": [
+        [
+          {
+            "node": "201 Tenant created",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Requeue dead letter": {
+      "main": [
+        [
+          {
+            "node": "Replay result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run worker": {
+      "main": [
+        [
+          {
+            "node": "Worker result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run SLA monitor": {
+      "main": [
+        [
+          {
+            "node": "SLA result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

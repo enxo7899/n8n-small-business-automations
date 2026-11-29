@@ -1,0 +1,1224 @@
+{
+  "id": "hubApprovalsApi1",
+  "name": "Hub 04 · Staff tasks API (list, approve, edit, reject)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Hub 04 · Staff tasks API\nAuth: header `x-staff-key` (per tenant, SHA-256 hashed).\n\n`GET /webhook/hub/tasks?tenant={tenant}` → open tasks, most urgent first, with SLA countdown.\n\n`POST /webhook/hub/tasks/decide` `{tenant, task_id, decision: approve|edit|reject, reply?, note?, by}`\n- approve → sends the AI draft · edit → sends your text · reject → closes, nothing sent\n- A decided task returns **409** (two staff clicking at once can't double-send; sends are keyed by job too).\n- Tasks of another tenant are invisible (**404**), even with a valid key.",
+        "height": 280,
+        "width": 620
+      },
+      "id": "5bdc605e-5a77-5c27-ae11-b2b6ca2a7335",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -760,
+        -620
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "hub/tasks",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "23c0355c-f0ee-5fd5-9d8c-e1e73ab3708b",
+      "name": "GET /hub/tasks",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -740,
+        -180
+      ],
+      "webhookId": "hub-tasks-list"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hub/tasks/decide",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "379aad98-34c6-5cf8-a6d4-e88120e1cd75",
+      "name": "POST /hub/tasks/decide",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -740,
+        160
+      ],
+      "webhookId": "hub-tasks-decide"
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.headers['x-staff-key'] || '' }}",
+        "dataPropertyName": "key_hash",
+        "encoding": "hex"
+      },
+      "id": "269f3f26-f4c7-5347-b887-7041088d1d03",
+      "name": "L: Hash staff key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('GET /hub/tasks').item.json.query.tenant || $('GET /hub/tasks').item.json.body.tenant || 'none' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "d78e6cd2-0271-5132-b047-8ab02cec7c30",
+      "name": "L: Load tenant",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -300,
+        -180
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $('L: Load tenant').first().json, presented = $('L: Hash staff key').first().json.key_hash;\nreturn [{ json: { ok: !!t.tenant_id && !!presented && t.staff_key_hash === presented && t.status === 'active', tenant: t } }];"
+      },
+      "id": "04e922f7-57c9-59d4-8686-c75f046a73b1",
+      "name": "L: Check staff key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3fc4977d-190d-4b01-a966-c7a6ffb4a04b",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8a4873b6-6ec4-5bbb-a8d6-de6dd71fe49b",
+      "name": "L: Authorised?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        140,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'unauthorised' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "8010fa4d-18a4-5676-bd6f-3ab7f998238d",
+      "name": "L: 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        360,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tasks"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('L: Load tenant').item.json.tenant_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "open"
+            }
+          ]
+        },
+        "returnAll": true,
+        "orderBy": true,
+        "orderByColumn": "sla_due",
+        "orderByDirection": "ASC"
+      },
+      "id": "c91a2fdb-c0c6-543f-aae4-af75358ce456",
+      "name": "Open tasks",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        360,
+        -260
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = $now.toMillis();\nconst tasks = $input.all().map(i => i.json).filter(t => t.task_id).map(t => ({\n  task_id: t.task_id, job_id: t.job_id, kind: t.kind, category: t.category, customer: t.customer, channel: t.channel,\n  reasons: t.reasons, message: t.message, draft_reply: t.draft_reply, sla_due: t.sla_due,\n  minutes_left: Math.round((DateTime.fromISO(t.sla_due).toMillis() - now) / 60000), escalated: t.escalated }));\nreturn [{ json: { tenant: $('L: Load tenant').first().json.tenant_id, open: tasks.length, breached: tasks.filter(t => t.minutes_left < 0).length, tasks } }];"
+      },
+      "id": "66f33dbe-c09d-58b6-95a0-48fc8d1e3271",
+      "name": "Shape list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "e13e4466-fb51-51b7-a377-fb2696f3faa5",
+      "name": "200 Task list",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        800,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.headers['x-staff-key'] || '' }}",
+        "dataPropertyName": "key_hash",
+        "encoding": "hex"
+      },
+      "id": "5bbb8ba0-6ab4-5fce-b2b4-d0303549fa6d",
+      "name": "D: Hash staff key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('POST /hub/tasks/decide').item.json.query.tenant || $('POST /hub/tasks/decide').item.json.body.tenant || 'none' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "0f1140b5-594a-5a88-9a71-1004fe404ed6",
+      "name": "D: Load tenant",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -300,
+        160
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $('D: Load tenant').first().json, presented = $('D: Hash staff key').first().json.key_hash;\nreturn [{ json: { ok: !!t.tenant_id && !!presented && t.staff_key_hash === presented && t.status === 'active', tenant: t } }];"
+      },
+      "id": "3b7002a6-265c-5cf7-8c00-3d3a32b96528",
+      "name": "D: Check staff key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "550eb761-b3d6-4059-97d8-3f12c50ce51c",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4c0f5cb9-762f-5bd9-b9ed-f3fb9d6f9ed6",
+      "name": "D: Authorised?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        140,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'unauthorised' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "2c2e4113-afa8-564a-bc42-c70db661c2dc",
+      "name": "D: 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        360,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tasks"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "task_id",
+              "condition": "eq",
+              "keyValue": "={{ $('POST /hub/tasks/decide').item.json.body.task_id || 'none' }}"
+            },
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('D: Load tenant').item.json.tenant_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "5c748e33-74b6-51d4-ba9c-6fa8b02576f5",
+      "name": "Load task",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        360,
+        80
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $input.first().json, b = $('POST /hub/tasks/decide').first().json.body || {};\nconst d = String(b.decision || '').toLowerCase();\nlet error = null, code = 200;\nif (!t.task_id) { error = 'task_not_found'; code = 404; }\nelse if (t.status !== 'open') { error = 'already_decided'; code = 409; }\nelse if (!['approve', 'edit', 'reject'].includes(d)) { error = 'decision must be approve, edit or reject'; code = 400; }\nelse if (d === 'approve' && !t.draft_reply) { error = 'nothing to approve: this task has no draft, use edit with a reply'; code = 400; }\nelse if (d === 'edit' && !String(b.reply || '').trim()) { error = 'edit needs a reply'; code = 400; }\nconst final_reply = d === 'approve' ? t.draft_reply : d === 'edit' ? String(b.reply).trim() : '';\nreturn [{ json: { ...t, decision: d, final: final_reply, by: String(b.by || 'staff'), note: String(b.note || ''), error, code,\n  status_new: d === 'approve' ? 'approved' : d === 'edit' ? 'edited' : 'rejected' } }];"
+      },
+      "id": "8cc0a47a-3e7f-5a75-b360-d9629c90dad6",
+      "name": "Validate decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3923552b-ba17-4d5e-9a66-4801bf39c2ab",
+              "leftValue": "={{ !$json.error }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2085f3d9-f16f-5b5a-9d62-1be5e1969283",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: $json.error, status: $json.status } }}",
+        "options": {
+          "responseCode": "={{ $json.code }}"
+        }
+      },
+      "id": "d200c746-c4f6-5bb3-ae3d-81366c642b8a",
+      "name": "4xx",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1020,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tasks"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "task_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.task_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "open"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status_new }}",
+            "final_reply": "={{ $json.final }}",
+            "decided_at": "={{ $now.toUTC().toISO() }}",
+            "decided_by": "={{ $json.by }}",
+            "note": "={{ $json.note }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "final_reply",
+              "displayName": "final_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "decided_at",
+              "displayName": "decided_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "decided_by",
+              "displayName": "decided_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "fff34f49-b489-5b2d-a7b7-8d897fcd4495",
+      "name": "Close task (only if still open)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1020,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "831b75b1-817b-4a54-894c-b20677d7700a",
+              "leftValue": "={{ !!$json.task_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "de60c50c-6318-599c-b96d-937f2bea326e",
+      "name": "We closed it?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'already_decided' } }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "fd243e59-a6c6-51df-ab98-7c8a3c2470ea",
+      "name": "409 Someone else decided first",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1460,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "72424241-c3a0-440a-8a97-b42580dfa3b4",
+              "leftValue": "={{ !!$('Validate decision').item.json.final }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "db155365-41e7-5a8e-b136-5e170f5d1395",
+      "name": "Anything to send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Validate decision').item.json.job_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "40b810b6-8da6-5ab8-9aea-44c533987ae2",
+      "name": "Load job",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        -160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'hub-reply:' + $json.job_id }}",
+            "channel": "={{ ['whatsapp','sms'].includes($json.channel) ? $json.channel : ($json.channel === 'voice' ? 'sms' : 'email') }}",
+            "to": "={{ $json.sender }}",
+            "subject": "=Re: {{ $json.subject || 'your message' }}",
+            "body": "={{ $('Validate decision').item.json.final }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "59a5a113-8e72-53e8-86c2-26f9f44f22d7",
+      "name": "Send decided reply (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1900,
+        -160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Validate decision').item.json.job_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "result_status": "={{ 'staff_' + $('Validate decision').item.json.status_new }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "result_status",
+              "displayName": "result_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "f3fc1b7c-2b0a-5dd9-b3c5-1e10cd31282f",
+      "name": "Update job outcome",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2120,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_audit"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "job_id": "={{ $('Validate decision').item.json.job_id }}",
+            "tenant_id": "={{ $('Validate decision').item.json.tenant_id }}",
+            "stage": "={{ 'task_' + $('Validate decision').item.json.status_new }}",
+            "detail": "={{ JSON.stringify({ task_id: $('Validate decision').item.json.task_id, by: $('Validate decision').item.json.by, note: $('Validate decision').item.json.note, minutes_to_decide: Math.round(($now.toMillis() - DateTime.fromISO($('Validate decision').item.json.created_at).toMillis()) / 60000), sla_met: $now.toUTC().toISO() <= $('Validate decision').item.json.sla_due }) }}",
+            "at": "={{ $now.toUTC().toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "at",
+              "displayName": "at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "f026902e-9cd0-5de3-a158-40d31022ef94",
+      "name": "Audit: decision",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2340,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: $('Validate decision').item.json.status_new, task_id: $('Validate decision').item.json.task_id, sent: !!$('Validate decision').item.json.final } }}",
+        "options": {}
+      },
+      "id": "db28847b-bdcf-5c11-b9d8-975d6b820e72",
+      "name": "200 Decided",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2560,
+        -80
+      ]
+    }
+  ],
+  "connections": {
+    "GET /hub/tasks": {
+      "main": [
+        [
+          {
+            "node": "L: Hash staff key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "L: Hash staff key": {
+      "main": [
+        [
+          {
+            "node": "L: Load tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "L: Load tenant": {
+      "main": [
+        [
+          {
+            "node": "L: Check staff key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "L: Check staff key": {
+      "main": [
+        [
+          {
+            "node": "L: Authorised?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "L: Authorised?": {
+      "main": [
+        [
+          {
+            "node": "Open tasks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "L: 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open tasks": {
+      "main": [
+        [
+          {
+            "node": "Shape list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape list": {
+      "main": [
+        [
+          {
+            "node": "200 Task list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /hub/tasks/decide": {
+      "main": [
+        [
+          {
+            "node": "D: Hash staff key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D: Hash staff key": {
+      "main": [
+        [
+          {
+            "node": "D: Load tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D: Load tenant": {
+      "main": [
+        [
+          {
+            "node": "D: Check staff key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D: Check staff key": {
+      "main": [
+        [
+          {
+            "node": "D: Authorised?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "D: Authorised?": {
+      "main": [
+        [
+          {
+            "node": "Load task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "D: 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load task": {
+      "main": [
+        [
+          {
+            "node": "Validate decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate decision": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Close task (only if still open)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "4xx",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close task (only if still open)": {
+      "main": [
+        [
+          {
+            "node": "We closed it?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "We closed it?": {
+      "main": [
+        [
+          {
+            "node": "Anything to send?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "409 Someone else decided first",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to send?": {
+      "main": [
+        [
+          {
+            "node": "Load job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update job outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load job": {
+      "main": [
+        [
+          {
+            "node": "Send decided reply (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send decided reply (once)": {
+      "main": [
+        [
+          {
+            "node": "Update job outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update job outcome": {
+      "main": [
+        [
+          {
+            "node": "Audit: decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit: decision": {
+      "main": [
+        [
+          {
+            "node": "200 Decided",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

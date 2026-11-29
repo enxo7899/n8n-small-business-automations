@@ -1,0 +1,312 @@
+{
+  "id": "hubDashboard0001",
+  "name": "Hub 07 · Ops dashboard (live HTML)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Hub 07 · Ops dashboard\n`GET /webhook/hub/dashboard` (basic auth). One HTML page, rendered by a Code node from the hub tables, auto-refreshing every 30 s: KPIs, per-client handling mix, AI budget burn, staff queue with SLA countdown, queue health and the audit feed. No BI tool needed for a small agency.",
+        "height": 200,
+        "width": 560
+      },
+      "id": "8b93662b-90d9-5e53-9c42-e209319f5694",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "hub/dashboard",
+        "authentication": "basicAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a75303b5-ea39-535a-921a-3f87fba2e86b",
+      "name": "GET /hub/dashboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -540,
+        40
+      ],
+      "webhookId": "hub-dashboard",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "clIruDjCsombBzAO",
+          "name": "Hub dashboard login"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "returnAll": true
+      },
+      "id": "40c9eb79-1201-5bce-a841-1070ea6ab3c2",
+      "name": "Tenants",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -320,
+        40
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "returnAll": true
+      },
+      "id": "c4a767cf-e598-5957-be5c-3d8793e0526e",
+      "name": "Queue",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -120,
+        40
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tasks"
+        },
+        "returnAll": true
+      },
+      "id": "e7f8b3bc-aec2-563c-80f3-012406a685fb",
+      "name": "Tasks",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        80,
+        40
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_usage"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "day",
+              "condition": "eq",
+              "keyValue": "={{ $now.toUTC().toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "bcdbaf03-d6c9-536b-8376-96a10c2d58fc",
+      "name": "Usage today",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        280,
+        40
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_audit"
+        },
+        "limit": 12,
+        "orderBy": true,
+        "orderByColumn": "at",
+        "orderByDirection": "DESC"
+      },
+      "id": "b9c8c7bd-2954-5e6f-98b3-70b44cebdb02",
+      "name": "Recent audit",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        40
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const all = n => { try { return $(n).all().map(i => i.json).filter(x => x && Object.keys(x).length); } catch (e) { return []; } };\nconst Q = all('Queue'), TK = all('Tasks'), U = all('Usage today'), TN = all('Tenants').filter(t => t.tenant_id), AU = all('Recent audit');\nconst nowISO = $now.toUTC().toISO(), today = $now.toUTC().toFormat('yyyy-MM-dd');\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst pct = (a, b) => b ? Math.round(100 * a / b) : 0;\nconst med = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };\nconst done = Q.filter(j => j.status === 'done');\nconst auto = done.filter(j => j.route === 'auto_reply').length;\nconst staffT = TK.filter(t => t.status === 'open'), breached = staffT.filter(t => t.sla_due < nowISO);\nconst kpis = [\n  ['Messages received', Q.length, ''], ['Resolved by AI, no human', pct(auto, done.length) + '%', `${auto} of ${done.length} processed`],\n  ['Emergencies fast-tracked', done.filter(j => j.route === 'emergency').length, 'template reply + staff alert'],\n  ['Median time to handle', med(done.map(j => j.latency_s || 0)) + ' s', 'received → processed'],\n  ['Open staff tasks', staffT.length, `${breached.length} past SLA`], ['Dead letters', Q.filter(j => j.status === 'dead').length, 'replayable'],\n];\nconst routes = ['auto_reply', 'approval', 'emergency', 'budget_fallback', 'ignored'];\nconst colors = { auto_reply: '#2f855a', approval: '#d69e2e', emergency: '#c53030', budget_fallback: '#718096', ignored: '#a0aec0' };\nconst rows = TN.map(t => {\n  const q = Q.filter(j => j.tenant_id === t.tenant_id), d = q.filter(j => j.status === 'done');\n  const tokens = U.filter(u => u.tenant_id === t.tenant_id).reduce((s, u) => s + Number(u.est_tokens || 0), 0);\n  const open = TK.filter(k => k.tenant_id === t.tenant_id && k.status === 'open');\n  const mix = routes.map(r => [r, d.filter(j => j.route === r).length]);\n  return { t, total: q.length, done: d.length, queued: q.filter(j => j.status === 'queued').length, dead: q.filter(j => j.status === 'dead').length,\n    open: open.length, late: open.filter(k => k.sla_due < nowISO).length, tokens, budget: Number(t.daily_token_budget || 0), mix,\n    lat: med(d.map(j => j.latency_s || 0)) };\n});\nconst bar = mix => { const tot = mix.reduce((s, [, n]) => s + n, 0) || 1; let x = 0;\n  return `<svg width=\"220\" height=\"14\" role=\"img\">${mix.map(([r, n]) => { const w = 220 * n / tot; const out = n ? `<rect x=\"${x}\" y=\"0\" width=\"${w}\" height=\"14\" fill=\"${colors[r]}\"><title>${r}: ${n}</title></rect>` : ''; x += w; return out; }).join('')}${mix.every(([, n]) => !n) ? '<rect width=\"220\" height=\"14\" fill=\"#edf2f7\"/>' : ''}</svg>`; };\nconst budgetBar = (u, b) => { const p = Math.min(100, b ? 100 * u / b : 100); const c = p >= 100 ? '#c53030' : p > 75 ? '#d69e2e' : '#2b6cb0';\n  return `<div class=\"bb\"><div style=\"width:${p}%;background:${c}\"></div></div><div class=\"sm\">${u.toLocaleString('en-GB')} / ${b.toLocaleString('en-GB')}</div>`; };\nconst status = ['queued', 'processing', 'done', 'dead'].map(s => [s, Q.filter(j => j.status === s).length]);\nconst html = `<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Client Ops Hub</title><meta http-equiv=\"refresh\" content=\"30\">\n<style>body{font-family:Inter,Segoe UI,Arial,sans-serif;background:#f4f6f9;color:#1a202c;margin:0}header{background:#0f2a4a;color:#fff;padding:18px 32px;display:flex;justify-content:space-between;align-items:center}\nheader h1{font-size:20px;margin:0}header .sm{color:#cbd5e0}main{padding:24px 32px}.k{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-bottom:22px}\n.card{background:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 1px 2px rgba(0,0,0,.06)}.card .v{font-size:26px;font-weight:700;margin:4px 0}.card .l{font-size:12px;color:#4a5568;text-transform:uppercase;letter-spacing:.4px}\n.sm{font-size:12px;color:#718096}table{width:100%;border-collapse:collapse;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.06)}\nth,td{padding:10px 12px;text-align:left;font-size:13px;border-bottom:1px solid #edf2f7;vertical-align:middle}th{background:#f7fafc;color:#4a5568;font-size:11px;text-transform:uppercase;letter-spacing:.4px}\n.bb{height:8px;background:#edf2f7;border-radius:4px;width:140px;overflow:hidden}.bb div{height:8px}.g{display:grid;grid-template-columns:2fr 1fr;gap:18px;margin-top:20px}\nh2{font-size:14px;margin:0 0 10px;color:#2d3748}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600}.late{background:#fed7d7;color:#9b2c2c}.ok{background:#c6f6d5;color:#22543d}\n.lg span{display:inline-flex;align-items:center;margin-right:12px;font-size:12px;color:#4a5568}.lg i{width:10px;height:10px;border-radius:2px;display:inline-block;margin-right:5px}\n.feed td{font-size:12px}</style></head><body>\n<header><div><h1>Client Ops Hub</h1><div class=\"sm\">Multi-client AI operations · ${TN.length} tenants · live from n8n data tables</div></div><div class=\"sm\">Updated ${$now.setZone('Europe/London').toFormat('ccc d LLL, HH:mm:ss')} · auto-refresh 30s</div></header>\n<main><div class=\"k\">${kpis.map(([l, v, s]) => `<div class=\"card\"><div class=\"l\">${l}</div><div class=\"v\">${v}</div><div class=\"sm\">${s}</div></div>`).join('')}</div>\n<h2>By client</h2><table><tr><th>Client</th><th>Messages</th><th>How they were handled</th><th>Median handling</th><th>Open tasks</th><th>Queue</th><th>AI budget today (est. tokens)</th></tr>\n${rows.map(r => `<tr><td><b>${esc(r.t.name)}</b><div class=\"sm\">${esc(r.t.tenant_id)} · ${esc(r.t.vertical)} · ${r.t.rate_limit_per_min}/min</div></td><td>${r.total}</td><td>${bar(r.mix)}<div class=\"sm\">${r.mix.filter(([, n]) => n).map(([k, n]) => k.replace('_', ' ') + ' ' + n).join(' · ') || 'nothing processed yet'}</div></td>\n<td>${r.done ? r.lat + ' s' : '–'}</td><td>${r.open} ${r.late ? `<span class=\"pill late\">${r.late} late</span>` : (r.open ? '<span class=\"pill ok\">on time</span>' : '')}</td>\n<td class=\"sm\">${r.queued} queued${r.dead ? ` · <b style=\"color:#c53030\">${r.dead} dead</b>` : ''}</td><td>${budgetBar(r.tokens, r.budget)}</td></tr>`).join('')}</table>\n<div class=\"lg\" style=\"margin-top:8px\">${routes.map(r => `<span><i style=\"background:${colors[r]}\"></i>${r.replace('_', ' ')}</span>`).join('')}</div>\n<div class=\"g\"><div><h2>Staff queue (most urgent first)</h2><table><tr><th>Task</th><th>Client</th><th>Why a person</th><th>Due</th></tr>\n${staffT.sort((a, b) => a.sla_due.localeCompare(b.sla_due)).slice(0, 8).map(t => `<tr><td><b>${esc(t.task_id)}</b><div class=\"sm\">${esc(t.kind)} · ${esc(t.channel)}</div></td><td>${esc(t.tenant_id)}<div class=\"sm\">${esc(t.customer)}</div></td><td class=\"sm\">${esc(String(t.reasons).slice(0, 110))}</td>\n<td>${t.sla_due < nowISO ? '<span class=\"pill late\">late ' + Math.round((Date.parse(nowISO) - Date.parse(t.sla_due)) / 60000) + 'm</span>' : '<span class=\"pill ok\">' + Math.round((Date.parse(t.sla_due) - Date.parse(nowISO)) / 60000) + 'm left</span>'}</td></tr>`).join('') || '<tr><td colspan=\"4\" class=\"sm\">No open tasks</td></tr>'}</table></div>\n<div><h2>Queue</h2><div class=\"card\">${status.map(([s, n]) => `<div style=\"display:flex;justify-content:space-between;padding:4px 0\"><span>${s}</span><b>${n}</b></div>`).join('')}</div>\n<h2 style=\"margin-top:16px\">Latest activity</h2><table class=\"feed\">${AU.slice(0, 9).map(a => `<tr><td>${esc(DateTime.fromISO(a.at).setZone('Europe/London').toFormat('HH:mm:ss'))}</td><td><b>${esc(a.stage)}</b><div class=\"sm\">${esc(a.tenant_id)} · ${esc(a.job_id)}</div></td></tr>`).join('')}</table></div></div>\n</main></body></html>`;\nreturn [{ json: { html } }];"
+      },
+      "id": "a9eff0fe-d626-5142-b0df-78d20c0c2e20",
+      "name": "Render HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        40
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "fdbe71ba-a416-5c9c-8d93-2e3e6e0022f4",
+      "name": "Serve page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        900,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "GET /hub/dashboard": {
+      "main": [
+        [
+          {
+            "node": "Tenants",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tenants": {
+      "main": [
+        [
+          {
+            "node": "Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue": {
+      "main": [
+        [
+          {
+            "node": "Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tasks": {
+      "main": [
+        [
+          {
+            "node": "Usage today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usage today": {
+      "main": [
+        [
+          {
+            "node": "Recent audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recent audit": {
+      "main": [
+        [
+          {
+            "node": "Render HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render HTML": {
+      "main": [
+        [
+          {
+            "node": "Serve page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

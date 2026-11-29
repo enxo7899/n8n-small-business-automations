@@ -1,0 +1,2230 @@
+{
+  "id": "hubProcessJob001",
+  "name": "Hub 03 · Process job (budget, PII redaction, triage, policy, agent, output guard)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Hub 03 · Process one job\nCalled by the worker for each claimed job. Failures here bubble up to the worker (retry with backoff → dead letter), so this workflow has no error workflow of its own.\n\n**Budget** → per-tenant daily AI budget; over budget = safe template reply + staff task, never silence.\n**PII redaction** → emails/phones become placeholders, card/NI/bank numbers are destroyed before any model sees the text.\n**Triage (AI)** → category, urgency, sentiment, language.\n**Policy (code)** → tenant red flags, approval categories, anger, sensitive data, language → emergency / assist / approval / ignore.\n**Agent** → tenant-scoped tools only (knowledge base, diary, the sender's own account, callback).\n**Output guard (code)** → restores contact details, blocks invented £ amounts and foreign email addresses.\nEverything sent goes through the send-once outbox.",
+        "height": 360,
+        "width": 760
+      },
+      "id": "b988828f-ce7d-56d2-99c1-40132fd529df",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1060,
+        -760
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "job_id"
+            }
+          ]
+        }
+      },
+      "id": "8e3bcd57-aea1-59c7-8890-fb0e5461ad5d",
+      "name": "When called by worker",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1040,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.job_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "2d9c9bda-64e9-5d88-89b7-6a34aa4390a6",
+      "name": "Load job",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -840,
+        40
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.tenant_id || 'none' }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "de86752d-b92b-5488-bbc3-eb18c1dfd8a7",
+      "name": "Load tenant",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -640,
+        40
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_usage"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Load job').item.json.tenant_id || 'none' }}"
+            },
+            {
+              "keyName": "day",
+              "condition": "eq",
+              "keyValue": "={{ $now.toUTC().toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "ce3de603-2853-5f71-948d-35b9b16c2dfe",
+      "name": "Usage today",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -440,
+        40
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1) fault injection for tests  2) daily AI budget  3) PII redaction before anything reaches a model\nconst job = $('Load job').first().json, t = $('Load tenant').first().json;\nif (!job.job_id) throw new Error('job not found');\nif (!t.tenant_id) throw new Error('tenant not found for job ' + job.job_id);\nif (job.chaos === 'fail_always') throw new Error('chaos: simulated outage of a downstream system');\nif (job.chaos === 'fail_once' && Number(job.attempts || 0) === 0) throw new Error('chaos: transient failure on first attempt');\n\nconst used = $('Usage today').all().reduce((s, i) => s + Number(i.json.est_tokens || 0), 0);\nconst over_budget = used >= Number(t.daily_token_budget || 0);\n\n// --- PII redaction. Reversible tokens for contact details (the reply may need them),\n//     irreversible for payment card, bank and NI numbers (nobody should be emailing those).\nconst map = {}, sensitive = [];\nlet n = { EMAIL: 0, PHONE: 0 };\nconst luhn = d => { let s = 0, alt = false; for (let i = d.length - 1; i >= 0; i--) { let x = +d[i]; if (alt) { x *= 2; if (x > 9) x -= 9; } s += x; alt = !alt; } return s % 10 === 0; };\n// Irreversible: these are destroyed for good, in what the AI sees, in staff tasks and in the stored job.\nfunction destroy(text) {\n  let out = String(text || '');\n  out = out.replace(/\\b(?:\\d[ -]?){13,19}\\b/g, m => { const d = m.replace(/\\D/g, ''); if (d.length >= 13 && luhn(d)) { sensitive.push('payment card number'); return '[CARD_REDACTED]' + (/[ -]$/.test(m) ? ' ' : ''); } return m; });\n  out = out.replace(/\\b[A-CEGHJ-PR-TW-Z]{2}\\s?\\d{2}\\s?\\d{2}\\s?\\d{2}\\s?[A-D]\\b/gi, () => { sensitive.push('National Insurance number'); return '[NI_REDACTED]'; });\n  out = out.replace(/\\b\\d{2}-\\d{2}-\\d{2}\\b(\\D{0,20}\\b\\d{8}\\b)?/g, () => { sensitive.push('bank details'); return '[BANK_REDACTED]'; });\n  // a retried job was already scrubbed: keep remembering what was in it\n  if (out.includes('[CARD_REDACTED]')) sensitive.push('payment card number');\n  if (out.includes('[NI_REDACTED]')) sensitive.push('National Insurance number');\n  if (out.includes('[BANK_REDACTED]')) sensitive.push('bank details');\n  return out;\n}\n// Reversible: contact details become tokens the output guard swaps back after the AI has written.\nfunction redact(text) {\n  let out = destroy(text);\n  out = out.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, m => { const low = m.toLowerCase();\n    if (low === String(job.sender).toLowerCase()) return '[SENDER_EMAIL]';\n    const k = Object.keys(map).find(x => map[x] === low) || `[EMAIL_${++n.EMAIL}]`; map[k] = low; return k; });\n  out = out.replace(/(\\+44\\s?7\\d{3}|\\b07\\d{3})[\\s-]?\\d{3}[\\s-]?\\d{3}\\b|(\\+44\\s?|\\b0)(1|2)\\d{2,3}[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b/g, m => {\n    const k = Object.keys(map).find(x => map[x] === m) || `[PHONE_${++n.PHONE}]`; map[k] = m; return k; });\n  return out;\n}\nconst redacted_body = redact(job.body), redacted_subject = redact(job.subject);\nconst staff_body = destroy(job.body);\nif (String(job.sender).includes('@')) map['[SENDER_EMAIL]'] = String(job.sender).toLowerCase();\nconst first_name = String(job.sender_name || '').trim().split(/\\s+/)[0] || '';\nreturn [{ json: { job_id: job.job_id, tenant_id: t.tenant_id, over_budget, tokens_used_today: used,\n  redacted_body, redacted_subject, staff_body, scrub: staff_body !== job.body, pii_map: map, sensitive: [...new Set(sensitive)],\n  pii_found: Object.keys(map).length + sensitive.length, first_name } }];"
+      },
+      "id": "8d0e1552-2db5-5713-99e7-2b1674ce9b8a",
+      "name": "Prepare: budget + PII",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        40
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5bf776fa-6a13-4618-9385-9d4d25256247",
+              "leftValue": "={{ $('Prepare: budget + PII').first().json.over_budget }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2a31b6fa-2478-5edf-9cc5-56c33b87c18f",
+      "name": "Over AI budget?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -40,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "50c8d0bd-c41a-46af-8664-f83adcc66707",
+              "leftValue": "={{ $('Prepare: budget + PII').first().json.scrub }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2e8fa07-a310-561b-982c-b37669a142a4",
+      "name": "Card / NI / bank found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -40,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Prepare: budget + PII').first().json.job_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "body": "={{ $('Prepare: budget + PII').first().json.staff_body }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "1f9cb634-4519-5006-963f-af95ee2276df",
+      "name": "Scrub stored message",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        180,
+        -160
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "route",
+              "name": "route",
+              "type": "string",
+              "value": "budget_fallback"
+            },
+            {
+              "id": "category",
+              "name": "category",
+              "type": "string",
+              "value": "unknown"
+            },
+            {
+              "id": "reasons",
+              "name": "reasons",
+              "type": "string",
+              "value": "=daily AI budget used ({{ $('Prepare: budget + PII').first().json.tokens_used_today }} of {{ $('Load tenant').first().json.daily_token_budget }} est. tokens)"
+            },
+            {
+              "id": "draft",
+              "name": "draft",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "sla_due",
+              "name": "sla_due",
+              "type": "string",
+              "value": "={{ $now.toUTC().plus({ minutes: $('Load tenant').first().json.sla_minutes_normal }).toISO() }}"
+            },
+            {
+              "id": "kind",
+              "name": "kind",
+              "type": "string",
+              "value": "follow_up"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b4e59084-de6a-5992-8d73-12db94658484",
+      "name": "Budget fallback",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        180,
+        -440
+      ]
+    },
+    {
+      "parameters": {
+        "text": "=Business: {{ $('Load tenant').first().json.name }} ({{ $('Load tenant').first().json.vertical }})\nChannel: {{ $('Load job').first().json.channel }}\nSubject: {{ $('Prepare: budget + PII').first().json.redacted_subject }}\n\nMessage:\n{{ $('Prepare: budget + PII').first().json.redacted_body }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"category\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"booking\",\n        \"general_question\",\n        \"billing\",\n        \"complaint\",\n        \"refund_request\",\n        \"clinical_question\",\n        \"tax_advice\",\n        \"fee_dispute\",\n        \"billing_dispute\",\n        \"emergency\",\n        \"spam\",\n        \"other\"\n      ]\n    },\n    \"urgency\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"high\",\n        \"normal\",\n        \"low\"\n      ]\n    },\n    \"sentiment\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"positive\",\n        \"neutral\",\n        \"worried\",\n        \"angry\"\n      ]\n    },\n    \"language\": {\n      \"type\": \"string\",\n      \"description\": \"ISO code, e.g. en, pl, es\"\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"description\": \"one sentence for staff\"\n    }\n  },\n  \"required\": [\n    \"category\",\n    \"urgency\",\n    \"sentiment\",\n    \"language\",\n    \"summary\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You triage inbound customer messages for a small UK business. Placeholders in [BRACKETS] are hidden personal data. 'clinical_question' = asks for medical/dental/veterinary advice. 'tax_advice' = asks what they personally should do about tax. 'emergency' = immediate risk to life or health, or a legal/HMRC action with a deadline today."
+        }
+      },
+      "id": "d0d955ed-4296-5b4e-899a-d3c557a53c7a",
+      "name": "AI triage",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "c4e9889a-7a70-51b5-9dcd-f0415fd0868f",
+      "name": "Triage model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        340
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The model classifies; this policy decides. Tenant rules live in hub_tenants, not in prompts.\nconst job = $('Load job').first().json, t = $('Load tenant').first().json, p = $('Prepare: budget + PII').first().json;\nconst ai = $input.first().json.output || {};\nconst reasons = [];\nlet route = 'assist', needs_approval = false;\nlet redFlag = null;\ntry { redFlag = (job.body.match(new RegExp(t.red_flags, 'i')) || [null])[0]; } catch (e) { reasons.push('red_flags regex invalid'); }\nif (redFlag) { route = 'emergency'; reasons.push(`red flag: \"${redFlag}\"`); }\nelse if (ai.category === 'emergency') { route = 'emergency'; reasons.push('AI classified as emergency'); }\nelse if (ai.category === 'spam') { route = 'ignore'; reasons.push('spam'); }\nconst approvalCats = String(t.approval_categories || '').split(',').map(s => s.trim()).filter(Boolean);\nif (approvalCats.includes(ai.category)) { needs_approval = true; reasons.push(`category ${ai.category} always needs a person`); }\nif (ai.sentiment === 'angry') { needs_approval = true; reasons.push('customer is angry'); }\nif (p.sensitive.length) { needs_approval = true; reasons.push('sensitive data received: ' + p.sensitive.join(', ')); }\nif (ai.language && !/^en/i.test(ai.language)) { needs_approval = true; reasons.push(`message in ${ai.language}`); }\nconst urgent = route === 'emergency' || job.priority === 1 || ai.urgency === 'high';\nconst sla_minutes = urgent ? t.sla_minutes_urgent : t.sla_minutes_normal;\nreturn [{ json: { route, needs_approval, reasons, category: ai.category, urgency: ai.urgency, sentiment: ai.sentiment,\n  summary: ai.summary, urgent, sla_minutes, sla_due: $now.toUTC().plus({ minutes: sla_minutes }).toISO() } }];"
+      },
+      "id": "d3de562a-1792-58ff-a789-d2bcdaa7a9ed",
+      "name": "Policy engine (code)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f939e9e9-244d-4c99-a219-987f2db2538a",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "emergency",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "emergency"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "223d17aa-cbd2-4351-afe9-fd6be87b5f76",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "ignore",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ignore"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "assist"
+        }
+      },
+      "id": "6714d5b6-71e8-53cd-968b-97256d8536d6",
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        620,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "route",
+              "name": "route",
+              "type": "string",
+              "value": "emergency"
+            },
+            {
+              "id": "category",
+              "name": "category",
+              "type": "string",
+              "value": "={{ $('Policy engine (code)').first().json.category }}"
+            },
+            {
+              "id": "reasons",
+              "name": "reasons",
+              "type": "string",
+              "value": "={{ $('Policy engine (code)').first().json.reasons.join('; ') }}"
+            },
+            {
+              "id": "draft",
+              "name": "draft",
+              "type": "string",
+              "value": "={{ ($('Prepare: budget + PII').first().json.first_name ? 'Hi ' + $('Prepare: budget + PII').first().json.first_name + ', ' : '') + $('Load tenant').first().json.emergency_message }}"
+            },
+            {
+              "id": "sla_due",
+              "name": "sla_due",
+              "type": "string",
+              "value": "={{ $now.toUTC().plus({ minutes: $('Load tenant').first().json.sla_minutes_urgent }).toISO() }}"
+            },
+            {
+              "id": "kind",
+              "name": "kind",
+              "type": "string",
+              "value": "emergency_callback"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fafdc872-b650-5c4b-bd58-f9fd14328d46",
+      "name": "Emergency template",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        860,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "route",
+              "name": "route",
+              "type": "string",
+              "value": "ignored"
+            },
+            {
+              "id": "result_status",
+              "name": "result_status",
+              "type": "string",
+              "value": "ignored_spam"
+            },
+            {
+              "id": "task_id",
+              "name": "task_id",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "25840d5d-c2ff-56e7-b185-1d36f9c85d5d",
+      "name": "Ignore (spam)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        860,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Subject: {{ $('Prepare: budget + PII').first().json.redacted_subject }}\n\n{{ $('Prepare: budget + PII').first().json.redacted_body }}",
+        "options": {
+          "systemMessage": "=You are the customer assistant for {{ $('Load tenant').first().json.name }} ({{ $('Load tenant').first().json.vertical }}, UK). Today is {{ $now.setZone('Europe/London').toFormat(\"cccc d LLLL yyyy (yyyy-MM-dd), HH:mm\") }} UK time.\nTone: {{ $('Load tenant').first().json.tone }}.\nYou are writing a reply on the {{ $('Load job').first().json.channel }} channel{{ ['whatsapp','sms','voice'].includes($('Load job').first().json.channel) ? ' (keep it under 3 short sentences, no markdown)' : ' (email style, under 150 words, no markdown headings)' }}.\nCustomer first name: {{ $('Prepare: budget + PII').first().json.first_name || 'unknown' }}. Triage: {{ $('Policy engine (code)').first().json.category }}, urgency {{ $('Policy engine (code)').first().json.urgency }}.\n{{ $('Policy engine (code)').first().json.needs_approval ? 'A member of staff will review your draft before it is sent: write the best draft you can, do not promise outcomes (refunds, credits).' : '' }}\n\nRules:\n- Facts (prices, hours, policies) come ONLY from knowledge_base. Balances ONLY from my_account. Times ONLY from check_availability. Never invent any of them.\n- Placeholders like [SENDER_EMAIL], [EMAIL_1], [PHONE_1] stand for real contact details that were hidden from you. Copy them exactly if you need them; never guess the real value.\n- Book only when the customer clearly asked for a specific time and you have their name; otherwise offer up to 3 times.\n- No clinical, legal or tax advice. If the customer needs a person, or asks for something you cannot do, call request_callback and say the team will be in touch.\n- Output only the reply text to send.",
+          "maxIterations": 8,
+          "returnIntermediateSteps": true
+        }
+      },
+      "id": "8105a936-6d02-5190-87bd-a6e885ecefc6",
+      "name": "Customer agent (tenant-scoped)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        860,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "35f912a5-0308-58e3-8f9b-50f58e449d64",
+      "name": "Agent model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        560
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "geminiDemoCred01",
+          "name": "Google Gemini (demo)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "This business's approved facts: hours, prices, location, policies, deadlines. Call it for any factual question.",
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_kb"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Load tenant').first().json.tenant_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "381f31bb-42e3-55c9-a8e7-6a3baaae8130",
+      "name": "knowledge_base",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        840,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "The account of the person who sent this message (balance, last invoice, plan). Takes no input. Only works when they wrote from the email on file.",
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_accounts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Load tenant').first().json.tenant_id }}"
+            },
+            {
+              "keyName": "email",
+              "condition": "eq",
+              "keyValue": "={{ $('Load job').first().json.sender }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "e6f2df5b-3a7f-5cc6-80bd-d06a3c7bafb0",
+      "name": "my_account",
+      "type": "n8n-nodes-base.dataTableTool",
+      "typeVersion": 1.1,
+      "position": [
+        980,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Free 30-minute slots for one date (YYYY-MM-DD) in this business's diary.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbCheckAvail0001",
+          "cachedResultName": "03 · Check availability",
+          "cachedResultUrl": "/workflow/sbCheckAvail0001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "={{ $('Load tenant').first().json.diary_id }}",
+            "date": "={{ $fromAI('date', 'YYYY-MM-DD', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "a21b079f-adc2-5060-a2a6-f66514eeaf38",
+      "name": "check_availability",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Book a slot the customer explicitly asked for. Validated and idempotent. Returns booked / already_booked / rejected with alternatives.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbBookAppt000001",
+          "cachedResultName": "04 · Book appointment (validated, idempotent)",
+          "cachedResultUrl": "/workflow/sbBookAppt000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "clinic": "={{ $('Load tenant').first().json.diary_id }}",
+            "date": "={{ $fromAI('date', 'YYYY-MM-DD', 'string') }}",
+            "time": "={{ $fromAI('time', 'HH:MM 24h', 'string') }}",
+            "client_name": "={{ $fromAI('client_name', 'Customer full name', 'string') }}",
+            "client_email": "={{ (v => ($('Prepare: budget + PII').first().json.pii_map || {})[v] || v)($fromAI('client_email', 'Customer email, or the placeholder [SENDER_EMAIL] / [EMAIL_n]', 'string')) }}",
+            "client_phone": "={{ $('Load job').first().json.sender.includes('@') ? '' : $('Load job').first().json.sender }}",
+            "patient": "={{ $fromAI('patient', 'Pet name and species, or the patient/client name', 'string') }}",
+            "reason": "={{ $fromAI('reason', 'Reason for the appointment', 'string') }}",
+            "source": "={{ 'hub-' + $('Load job').first().json.channel }}",
+            "idempotency_key": "={{ 'hub:' + $('Load job').first().json.job_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "clinic",
+              "displayName": "clinic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "time",
+              "displayName": "time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_name",
+              "displayName": "client_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "client_phone",
+              "displayName": "client_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "patient",
+              "displayName": "patient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "18bc8dd7-3a12-54b8-89e5-bf7d99ee896b",
+      "name": "book_appointment",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        1260,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "description": "Ask a member of staff to contact the customer. Use when they need a person or something you cannot do. Input: one sentence on what they need.",
+        "language": "javaScript",
+        "jsCode": "// Records nothing itself: the Output guard sees this call and turns the job into ONE staff task (kind callback),\n// so a customer never ends up with two tasks for the same message.\nconst need = String(query || '').trim();\nif (!need) return 'Say in one sentence what the customer needs from a person.';\nreturn 'CALLBACK_REQUESTED: ' + need + '. Tell the customer a member of the team will be in touch.';"
+      },
+      "id": "62d7348f-889a-5a38-9514-68b9cd91af09",
+      "name": "request_callback",
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        1400,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Output guard: put contact details back, then refuse to auto-send anything that looks invented.\nconst job = $('Load job').first().json, t = $('Load tenant').first().json, p = $('Prepare: budget + PII').first().json;\nconst pol = $('Policy engine (code)').first().json, a = $input.first().json;\nlet reply = String(a.output || '').trim();\nfor (const [k, v] of Object.entries(p.pii_map)) reply = reply.split(k).join(v);\nconst steps = a.intermediateSteps || [];\nconst evidence = [job.body, job.subject, ...steps.map(s => typeof s.observation === 'string' ? s.observation : JSON.stringify(s.observation))].join('\\n');\nconst problems = [];\nif (!reply) problems.push('empty reply');\nif (reply.length > 1800) problems.push('reply too long');\nif (/\\[(EMAIL|PHONE)_\\d+\\]/.test(reply)) problems.push('unresolved placeholder');\n// every £ amount must come from the customer's message or a tool result (no invented prices or balances)\nconst money = (reply.match(/£\\s?\\d[\\d,]*(\\.\\d{2})?/g) || []).map(m => m.replace(/[£\\s,]/g, ''));\nconst evMoney = new Set((evidence.match(/\\d[\\d,]*(\\.\\d{1,2})?/g) || []).map(x => x.replace(/,/g, '')).flatMap(x => [x, Number(x).toFixed(2), String(Number(x))]));\nconst invented = money.filter(m => !evMoney.has(m) && !evMoney.has(Number(m).toFixed(2)));\nif (invented.length) problems.push('amount not found in any source: £' + invented.join(', £'));\n// no email addresses except the customer's, the business's, or ones the customer wrote\nconst allowed = new Set([String(job.sender).toLowerCase(), String(t.staff_email).toLowerCase(), ...(job.body.match(/[^\\s@]+@[^\\s@]+\\.[a-z]{2,}/gi) || []).map(x => x.toLowerCase())]);\nconst foreign = (reply.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi) || []).filter(e => !allowed.has(e.toLowerCase()));\nif (foreign.length) problems.push('unexpected email address: ' + foreign.join(', '));\nconst tools = steps.map(s => s.action && s.action.tool).filter(Boolean);\nconst booked = (evidence.match(/\"booking_ref\":\\s*\"(BK-[A-Z0-9]+)\"/) || [])[1] || '';\n// bookings: a reply may only say \"booked\" if the diary really confirmed one, and must carry its reference\nif (booked && !reply.includes(booked)) reply += (/(whatsapp|sms|voice)/.test(job.channel) ? ' Ref: ' : '\\n\\nYour booking reference is ') + booked + '.';\nif (!booked && /\\b(i have|i've|we have|we've|successfully|now|is|are)\\s+(been\\s+)?booked\\b|\\bbooking (is )?confirmed\\b/i.test(reply)) problems.push('says a booking was made but no booking exists');\nconst est_tokens = Math.round((2200 + p.redacted_body.length + reply.length + evidence.length) / 4);\nconst cbStep = steps.find(s => s.action && s.action.tool === 'request_callback');\nconst callback = cbStep ? String((cbStep.action.toolInput && (cbStep.action.toolInput.input || cbStep.action.toolInput.query)) || cbStep.action.toolInput || 'customer asked for a person') : '';\nconst hold = pol.needs_approval || problems.length > 0 || !!callback;\nconst reasons = [...pol.reasons, ...(callback ? ['AI requested a callback: ' + callback] : []), ...problems.map(x => 'output guard: ' + x)];\nreturn [{ json: { reply, guard_problems: problems, tools_used: tools.join(', '), booking_ref: booked, callback,\n  task_kind: callback ? 'callback' : 'approval',\n  send_now: !hold, approval_reasons: reasons.join('; '),\n  model_calls: 2 + steps.length, est_tokens } }];"
+      },
+      "id": "fc1218da-19ba-51b7-be55-7e85689d6af1",
+      "name": "Output guard (code)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "29c27ed6-4090-4000-a489-c0a941de9a90",
+              "leftValue": "={{ $json.send_now }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "afe6eb78-7e80-53bf-8cc4-006aeb0a0c9c",
+      "name": "Safe to send now?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'hub-reply:' + $('Load job').first().json.job_id }}",
+            "channel": "={{ ['whatsapp','sms'].includes($('Load job').first().json.channel) ? $('Load job').first().json.channel : ($('Load job').first().json.channel === 'voice' ? 'sms' : 'email') }}",
+            "to": "={{ $('Load job').first().json.sender }}",
+            "subject": "=Re: {{ $('Load job').first().json.subject || ('your message to ' + $('Load tenant').first().json.name) }}",
+            "body": "={{ $('Output guard (code)').first().json.reply }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "bb7e61d4-65fc-536e-80da-17935ab59c41",
+      "name": "Send reply (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1540,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "route",
+              "name": "route",
+              "type": "string",
+              "value": "auto_reply"
+            },
+            {
+              "id": "result_status",
+              "name": "result_status",
+              "type": "string",
+              "value": "={{ 'replied_' + $json.status }}"
+            },
+            {
+              "id": "task_id",
+              "name": "task_id",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "de488100-4d45-5ecb-bb2f-7dfc976e8b8b",
+      "name": "Result: auto-replied",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "route",
+              "name": "route",
+              "type": "string",
+              "value": "approval"
+            },
+            {
+              "id": "category",
+              "name": "category",
+              "type": "string",
+              "value": "={{ $('Policy engine (code)').first().json.category }}"
+            },
+            {
+              "id": "reasons",
+              "name": "reasons",
+              "type": "string",
+              "value": "={{ $('Output guard (code)').first().json.approval_reasons }}"
+            },
+            {
+              "id": "draft",
+              "name": "draft",
+              "type": "string",
+              "value": "={{ $('Output guard (code)').first().json.reply }}"
+            },
+            {
+              "id": "sla_due",
+              "name": "sla_due",
+              "type": "string",
+              "value": "={{ $('Policy engine (code)').first().json.sla_due }}"
+            },
+            {
+              "id": "kind",
+              "name": "kind",
+              "type": "string",
+              "value": "={{ $('Output guard (code)').first().json.task_kind }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e6bb7a54-7605-5e92-a23a-7d89a312dac0",
+      "name": "Needs approval",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1540,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tasks"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "task_id": "={{ 'T-' + $('Load job').first().json.job_id.slice(2) }}",
+            "tenant_id": "={{ $('Load tenant').first().json.tenant_id }}",
+            "job_id": "={{ $('Load job').first().json.job_id }}",
+            "kind": "={{ $json.kind }}",
+            "category": "={{ $json.category }}",
+            "reasons": "={{ $json.reasons }}",
+            "customer": "={{ ($('Load job').first().json.sender_name ? $('Load job').first().json.sender_name + ' ' : '') + '<' + $('Load job').first().json.sender + '>' }}",
+            "channel": "={{ $('Load job').first().json.channel }}",
+            "message": "={{ $('Prepare: budget + PII').first().json.staff_body }}",
+            "draft_reply": "={{ $json.draft }}",
+            "final_reply": "={{ $json.route === 'emergency' ? $json.draft : '' }}",
+            "status": "open",
+            "sla_due": "={{ $json.sla_due }}",
+            "created_at": "={{ $now.toUTC().toISO() }}",
+            "decided_at": "",
+            "decided_by": "",
+            "note": "",
+            "escalated": false
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "task_id",
+              "displayName": "task_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "reasons",
+              "displayName": "reasons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "customer",
+              "displayName": "customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "draft_reply",
+              "displayName": "draft_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "final_reply",
+              "displayName": "final_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sla_due",
+              "displayName": "sla_due",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "decided_at",
+              "displayName": "decided_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "decided_by",
+              "displayName": "decided_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "escalated",
+              "displayName": "escalated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "8ab3cc4b-839c-55fe-b276-596a14eaf931",
+      "name": "Create staff task",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'hub-ack:' + $('Load job').first().json.job_id }}",
+            "channel": "={{ ['whatsapp','sms'].includes($('Load job').first().json.channel) ? $('Load job').first().json.channel : ($('Load job').first().json.channel === 'voice' ? 'sms' : 'email') }}",
+            "to": "={{ $('Load job').first().json.sender }}",
+            "subject": "=Re: {{ $('Load job').first().json.subject || ('your message to ' + $('Load tenant').first().json.name) }}",
+            "body": "={{ $('Create staff task').first().json.kind === 'emergency_callback' ? $('Create staff task').first().json.draft_reply : (($('Prepare: budget + PII').first().json.first_name ? 'Hi ' + $('Prepare: budget + PII').first().json.first_name + ', thanks' : 'Thanks') + ' for your message. A member of the ' + $('Load tenant').first().json.name + ' team will reply ' + (DateTime.fromISO($('Create staff task').first().json.sla_due).diffNow('hours').hours < 2 ? 'within the hour' : 'by ' + DateTime.fromISO($('Create staff task').first().json.sla_due).setZone('Europe/London').toFormat('cccc HH:mm')) + '.') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "3b6b698c-9155-559c-bb1f-4067351fbc72",
+      "name": "Tell the customer (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2220,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6fb0a341-919f-48b2-b718-1581d3f0e4c4",
+              "leftValue": "={{ $('Create staff task').first().json.kind === 'emergency_callback' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "47900aed-dfe4-5941-8f46-8709713b7040",
+      "name": "Urgent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'hub-alert:' + $('Load job').first().json.job_id }}",
+            "channel": "email",
+            "to": "={{ $('Load tenant').first().json.staff_email }}",
+            "subject": "=URGENT {{ $('Create staff task').first().json.task_id }}: {{ $('Create staff task').first().json.reasons }}",
+            "body": "=From: {{ $('Create staff task').first().json.customer }} via {{ $('Create staff task').first().json.channel }}\n\n{{ $('Create staff task').first().json.message }}\n\nCall back by {{ DateTime.fromISO($('Create staff task').first().json.sla_due).setZone('Europe/London').toFormat('HH:mm') }}. They were sent: {{ $('Create staff task').first().json.draft_reply }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "8f384aa3-397e-51ef-83a7-82f7442aa8a9",
+      "name": "Alert staff now (once)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2660,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "route",
+              "name": "route",
+              "type": "string",
+              "value": "={{ $('Create staff task').first().json.kind === 'emergency_callback' ? 'emergency' : ($('Create staff task').first().json.kind === 'follow_up' ? 'budget_fallback' : 'approval') }}"
+            },
+            {
+              "id": "result_status",
+              "name": "result_status",
+              "type": "string",
+              "value": "={{ 'task_open_' + $('Create staff task').first().json.kind }}"
+            },
+            {
+              "id": "task_id",
+              "name": "task_id",
+              "type": "string",
+              "value": "={{ $('Create staff task').first().json.task_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ba54a592-f579-5434-8088-837b2d0ef106",
+      "name": "Result: task created",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json, p = $('Prepare: budget + PII').first().json;\nlet g = {}; try { g = $('Output guard (code)').first().json; } catch (e) {}\nlet pol = {}; try { pol = $('Policy engine (code)').first().json; } catch (e) {}\nconst calls = p.over_budget ? 0 : (g.model_calls || 1);\nconst tokens = p.over_budget ? 0 : (g.est_tokens || Math.round((900 + p.redacted_body.length) / 4));\nreturn [{ json: { ...r, job_id: p.job_id, tenant_id: p.tenant_id, model_calls: calls, est_tokens: tokens,\n  detail: JSON.stringify({ route: r.route, category: pol.category, urgency: pol.urgency, sentiment: pol.sentiment,\n    reasons: pol.reasons, pii_redacted: p.pii_found, sensitive: p.sensitive, tools: g.tools_used || '', guard: g.guard_problems || [],\n    booking_ref: g.booking_ref || '', est_tokens: tokens }) } }];"
+      },
+      "id": "47bbd20e-2dbe-541c-91d5-5c7a20346183",
+      "name": "Usage + audit record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_usage"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tenant_id": "={{ $json.tenant_id }}",
+            "day": "={{ $now.toUTC().toFormat('yyyy-MM-dd') }}",
+            "job_id": "={{ $json.job_id }}",
+            "model_calls": "={{ $json.model_calls }}",
+            "est_tokens": "={{ $json.est_tokens }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "day",
+              "displayName": "day",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "model_calls",
+              "displayName": "model_calls",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "est_tokens",
+              "displayName": "est_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "3e5d58ca-610a-5e70-8dbb-504d18dbf14d",
+      "name": "Record AI usage",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3320,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_audit"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "job_id": "={{ $('Usage + audit record').first().json.job_id }}",
+            "tenant_id": "={{ $('Usage + audit record').first().json.tenant_id }}",
+            "stage": "processed",
+            "detail": "={{ $('Usage + audit record').first().json.detail }}",
+            "at": "={{ $now.toUTC().toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "at",
+              "displayName": "at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "9f9a3f1e-b2fb-5751-b1e8-658d249f6c0d",
+      "name": "Audit: processed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3540,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "route",
+              "name": "route",
+              "type": "string",
+              "value": "={{ $('Usage + audit record').first().json.route }}"
+            },
+            {
+              "id": "result_status",
+              "name": "result_status",
+              "type": "string",
+              "value": "={{ $('Usage + audit record').first().json.result_status }}"
+            },
+            {
+              "id": "task_id",
+              "name": "task_id",
+              "type": "string",
+              "value": "={{ $('Usage + audit record').first().json.task_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "be17170a-b9a5-5f64-8b80-79f12cb5b44f",
+      "name": "Return result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        3760,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Triage model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI triage",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Customer agent (tenant-scoped)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "knowledge_base": {
+      "ai_tool": [
+        [
+          {
+            "node": "Customer agent (tenant-scoped)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "my_account": {
+      "ai_tool": [
+        [
+          {
+            "node": "Customer agent (tenant-scoped)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_availability": {
+      "ai_tool": [
+        [
+          {
+            "node": "Customer agent (tenant-scoped)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "book_appointment": {
+      "ai_tool": [
+        [
+          {
+            "node": "Customer agent (tenant-scoped)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "request_callback": {
+      "ai_tool": [
+        [
+          {
+            "node": "Customer agent (tenant-scoped)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When called by worker": {
+      "main": [
+        [
+          {
+            "node": "Load job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load job": {
+      "main": [
+        [
+          {
+            "node": "Load tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load tenant": {
+      "main": [
+        [
+          {
+            "node": "Usage today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usage today": {
+      "main": [
+        [
+          {
+            "node": "Prepare: budget + PII",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare: budget + PII": {
+      "main": [
+        [
+          {
+            "node": "Card / NI / bank found?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Over AI budget?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Card / NI / bank found?": {
+      "main": [
+        [
+          {
+            "node": "Scrub stored message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Over AI budget?": {
+      "main": [
+        [
+          {
+            "node": "Budget fallback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI triage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI triage": {
+      "main": [
+        [
+          {
+            "node": "Policy engine (code)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Policy engine (code)": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Emergency template",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignore (spam)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Customer agent (tenant-scoped)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer agent (tenant-scoped)": {
+      "main": [
+        [
+          {
+            "node": "Output guard (code)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Output guard (code)": {
+      "main": [
+        [
+          {
+            "node": "Safe to send now?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Safe to send now?": {
+      "main": [
+        [
+          {
+            "node": "Send reply (once)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reply (once)": {
+      "main": [
+        [
+          {
+            "node": "Result: auto-replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result: auto-replied": {
+      "main": [
+        [
+          {
+            "node": "Usage + audit record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Budget fallback": {
+      "main": [
+        [
+          {
+            "node": "Create staff task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emergency template": {
+      "main": [
+        [
+          {
+            "node": "Create staff task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs approval": {
+      "main": [
+        [
+          {
+            "node": "Create staff task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create staff task": {
+      "main": [
+        [
+          {
+            "node": "Tell the customer (once)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tell the customer (once)": {
+      "main": [
+        [
+          {
+            "node": "Urgent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Urgent?": {
+      "main": [
+        [
+          {
+            "node": "Alert staff now (once)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: task created",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert staff now (once)": {
+      "main": [
+        [
+          {
+            "node": "Result: task created",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result: task created": {
+      "main": [
+        [
+          {
+            "node": "Usage + audit record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ignore (spam)": {
+      "main": [
+        [
+          {
+            "node": "Usage + audit record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usage + audit record": {
+      "main": [
+        [
+          {
+            "node": "Record AI usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record AI usage": {
+      "main": [
+        [
+          {
+            "node": "Audit: processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit: processed": {
+      "main": [
+        [
+          {
+            "node": "Return result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

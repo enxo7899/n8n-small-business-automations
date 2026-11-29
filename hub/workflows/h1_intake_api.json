@@ -1,0 +1,1052 @@
+{
+  "id": "hubIntakeApi0001",
+  "name": "Hub 01 · Intake API (auth, rate limit, dedupe, enqueue)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Hub 01 · Intake API\n`POST /webhook/hub/intake/{tenant}` with header `x-api-key`.\n\nAccepts email, WhatsApp/SMS (Twilio), voice transcripts and web forms on **one endpoint**, normalises them to one envelope, then:\n1. validates the payload (400)\n2. authenticates the tenant by SHA-256 key hash (401) and status (403)\n3. enforces the tenant's per-minute rate limit (429)\n4. de-duplicates (provider id or content hash → returns the original job)\n5. enqueues and answers **202 Accepted** in milliseconds. No AI runs here, so intake never slows down or fails because a model is busy.",
+        "height": 300,
+        "width": 640
+      },
+      "id": "cf39f9e0-6297-5a08-8f5d-a9401b531cb5",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -860,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "intake/:tenant",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e980b7a2-d21a-5aea-8c34-01e6e319f7de",
+      "name": "POST /hub/intake/:tenant",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -840,
+        80
+      ],
+      "webhookId": "hub"
+    },
+    {
+      "parameters": {
+        "jsCode": "function fnv(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }\n  return h.toString(36).toUpperCase().padStart(7, '0');\n}\n\n// One API, every channel. Detects the payload shape and maps it to one envelope.\nconst req = $input.first().json, b = req.body || {}, h = req.headers || {};\nconst s = v => (v === undefined || v === null) ? '' : String(v).trim();\nconst tenant_id = s((req.params || {}).tenant).toLowerCase();\nlet e;\nif (b.From !== undefined && b.Body !== undefined) {               // Twilio WhatsApp / SMS\n  const wa = s(b.From).startsWith('whatsapp:');\n  e = { channel: wa ? 'whatsapp' : 'sms', sender: s(b.From).replace('whatsapp:', ''), sender_name: s(b.ProfileName),\n        subject: '', body: s(b.Body), external_id: s(b.MessageSid) };\n} else if (b.transcript !== undefined) {                          // voice platform: end-of-call transcript\n  e = { channel: 'voice', sender: s(b.from || b.caller), sender_name: s(b.name), subject: 'Phone call',\n        body: s(b.transcript), external_id: s(b.call_id) };\n} else if (b.from_email !== undefined || b.message_id !== undefined) { // email (forwarded by Gmail/Outlook trigger or inbound parse)\n  e = { channel: 'email', sender: s(b.from_email).toLowerCase(), sender_name: s(b.from_name), subject: s(b.subject),\n        body: s(b.text || b.message), external_id: s(b.message_id) };\n} else {                                                          // website form / chat\n  e = { channel: 'web', sender: s(b.email).toLowerCase(), sender_name: s(b.name), subject: s(b.subject || 'Website enquiry'),\n        body: s(b.message || b.text), external_id: s(b.submission_id) };\n}\nconst problems = [];\nif (!/^[a-z0-9-]{3,40}$/.test(tenant_id)) problems.push('bad tenant in URL');\nif (!e.body) problems.push('empty message');\nif (e.body.length > 8000) problems.push('message too long (max 8000 chars)');\nif (!e.sender) problems.push('no sender (email or phone) found');\nconst now = $now.toUTC();\n// Same message twice = same key: provider id if there is one, else a hash of tenant + sender + text.\nconst dedupe_key = tenant_id + ':' + (e.external_id ? 'x:' + e.external_id : 'h:' + fnv(e.sender + '|' + e.body));\nconst urgent = /(urgent|emergency|asap|bleeding|can'?t breathe|swollen|hmrc|bailiff|poison|ate (a|some|the)|collapsed?)/i.test(e.body);\nreturn [{ json: { tenant_id, ...e, problems, dedupe_key, priority: urgent ? 1 : 2,\n  api_key: s(h['x-api-key']), chaos: s(b._chaos), received_at: now.toISO(),\n  job_id: 'J-' + fnv(dedupe_key + now.toMillis()) + fnv(String(now.toMillis())).slice(-3),\n  window_start: now.minus({ seconds: 60 }).toISO() } }];"
+      },
+      "id": "616f1fd8-de3a-5db4-a2bb-699de774274b",
+      "name": "Normalise channel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7c474b78-f7fe-486b-8126-bd2e777b456b",
+              "leftValue": "={{ $json.problems.length === 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "768ed5da-e8f2-567d-a6c4-8b6ac4cc92a4",
+      "name": "Valid payload?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -400,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'bad_request', problems: $json.problems } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "d9d41ef4-8127-55e1-a362-d8a50878cf07",
+      "name": "400 Bad request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -180,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.api_key }}",
+        "dataPropertyName": "key_hash",
+        "encoding": "hex"
+      },
+      "id": "9a3a75a9-8fdd-5106-b65b-24ac0f0e901c",
+      "name": "Hash presented key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        -180,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.tenant_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "be7556f2-cfef-53ac-9fd8-a7c2df3d17f9",
+      "name": "Load tenant",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        40,
+        80
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $input.first().json, presented = $('Hash presented key').first().json.key_hash;\nconst ok = !!t.tenant_id && !!presented && t.api_key_hash === presented;   // same 404/401 for unknown tenant and bad key\nreturn [{ json: { auth: ok ? (t.status === 'active' ? 'ok' : 'suspended') : 'denied', tenant: t } }];"
+      },
+      "id": "6d13ff7f-6586-5955-b097-d8aec9d266d0",
+      "name": "Check key + status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c0a9cb22-a59a-4ed0-bc84-2457d58b4162",
+                    "leftValue": "={{ $json.auth }}",
+                    "rightValue": "ok",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ok"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "56960ee4-09de-4b21-85e6-34beaf16e7e0",
+                    "leftValue": "={{ $json.auth }}",
+                    "rightValue": "suspended",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "suspended"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "denied"
+        }
+      },
+      "id": "e65d0cdf-1588-54cd-bed6-f43dc7ec682f",
+      "name": "Auth result",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        480,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'unauthorised' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "56a01bda-e700-562a-a016-e2a57c2de0df",
+      "name": "401 Unauthorised",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        700,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'tenant_suspended' } }}",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "a1ad91d9-ebf7-5329-bbd1-1e76fbe341c0",
+      "name": "403 Tenant suspended",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        700,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Normalise channel').item.json.tenant_id }}"
+            },
+            {
+              "keyName": "received_at",
+              "condition": "gte",
+              "keyValue": "={{ $('Normalise channel').item.json.window_start }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "e0252de0-ac32-54a1-862c-8b64c3dde758",
+      "name": "Messages in the last minute",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const used = $input.all().filter(i => i.json.job_id).length;\nconst limit = $('Check key + status').first().json.tenant.rate_limit_per_min;\nreturn [{ json: { used, limit, ok: used < limit } }];"
+      },
+      "id": "3d3ed33e-f211-5b33-bb3e-0284d5d3d6e6",
+      "name": "Within rate limit?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "24fd98cb-5a0b-4ab3-9fc2-133dffb63801",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0354663d-3c54-545c-b64b-08b13495c04e",
+      "name": "Under limit?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1140,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'rate_limited', limit_per_min: $json.limit, retry_after_s: 60 } }}",
+        "options": {
+          "responseCode": 429
+        }
+      },
+      "id": "de72a9b8-0fa4-5607-9f05-f92e7db71d4c",
+      "name": "429 Too many requests",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1360,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "dedupe_key",
+              "condition": "eq",
+              "keyValue": "={{ $('Normalise channel').item.json.dedupe_key }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "db1750df-06b9-5db7-b40a-4a825c6fb0a8",
+      "name": "Seen this message?",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        -100
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "be0c13cf-b1ec-4875-ba84-e090aaf16a8b",
+              "leftValue": "={{ !!$json.job_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "20bc101b-fd39-59b6-b614-d84d2fe3b7d2",
+      "name": "Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1580,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'duplicate', job_id: $json.job_id, job_status: $json.status } }}",
+        "options": {}
+      },
+      "id": "8cb43ed1-986a-5c59-ba9c-08493e5b98a3",
+      "name": "200 Already received",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1800,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "job_id": "={{ $('Normalise channel').item.json.job_id }}",
+            "tenant_id": "={{ $('Normalise channel').item.json.tenant_id }}",
+            "channel": "={{ $('Normalise channel').item.json.channel }}",
+            "dedupe_key": "={{ $('Normalise channel').item.json.dedupe_key }}",
+            "sender": "={{ $('Normalise channel').item.json.sender }}",
+            "sender_name": "={{ $('Normalise channel').item.json.sender_name }}",
+            "subject": "={{ $('Normalise channel').item.json.subject }}",
+            "body": "={{ $('Normalise channel').item.json.body }}",
+            "priority": "={{ $('Normalise channel').item.json.priority }}",
+            "status": "queued",
+            "attempts": 0,
+            "max_attempts": 3,
+            "available_at": "={{ $('Normalise channel').item.json.received_at }}",
+            "lease_until": "",
+            "worker_id": "",
+            "last_error": "",
+            "received_at": "={{ $('Normalise channel').item.json.received_at }}",
+            "finished_at": "",
+            "route": "",
+            "result_status": "",
+            "task_id": "",
+            "latency_s": 0,
+            "chaos": "={{ $('Normalise channel').item.json.chaos }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "dedupe_key",
+              "displayName": "dedupe_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sender",
+              "displayName": "sender",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sender_name",
+              "displayName": "sender_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "priority",
+              "displayName": "priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "attempts",
+              "displayName": "attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "max_attempts",
+              "displayName": "max_attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "available_at",
+              "displayName": "available_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "lease_until",
+              "displayName": "lease_until",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "worker_id",
+              "displayName": "worker_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_error",
+              "displayName": "last_error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "received_at",
+              "displayName": "received_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "finished_at",
+              "displayName": "finished_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "route",
+              "displayName": "route",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "result_status",
+              "displayName": "result_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "task_id",
+              "displayName": "task_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "latency_s",
+              "displayName": "latency_s",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "chaos",
+              "displayName": "chaos",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "29a073c5-bcd3-5f05-8375-ec7263ecce0a",
+      "name": "Enqueue job",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1800,
+        -40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_audit"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "job_id": "={{ $json.job_id }}",
+            "tenant_id": "={{ $json.tenant_id }}",
+            "stage": "received",
+            "detail": "={{ JSON.stringify({ channel: $json.channel, priority: $json.priority, chars: $json.body.length }) }}",
+            "at": "={{ $now.toUTC().toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "at",
+              "displayName": "at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "93fd0d25-6a2b-551d-9feb-54937f123c92",
+      "name": "Audit: received",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2020,
+        -40
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'queued', job_id: $('Enqueue job').item.json.job_id, priority: $('Enqueue job').item.json.priority === 1 ? 'urgent' : 'normal' } }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "0f3d5ef9-35e9-59d4-9503-8dd33af8ec7f",
+      "name": "202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2240,
+        -40
+      ]
+    }
+  ],
+  "connections": {
+    "POST /hub/intake/:tenant": {
+      "main": [
+        [
+          {
+            "node": "Normalise channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise channel": {
+      "main": [
+        [
+          {
+            "node": "Valid payload?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid payload?": {
+      "main": [
+        [
+          {
+            "node": "Hash presented key",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "400 Bad request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash presented key": {
+      "main": [
+        [
+          {
+            "node": "Load tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load tenant": {
+      "main": [
+        [
+          {
+            "node": "Check key + status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check key + status": {
+      "main": [
+        [
+          {
+            "node": "Auth result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth result": {
+      "main": [
+        [
+          {
+            "node": "Messages in the last minute",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "403 Tenant suspended",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "401 Unauthorised",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Messages in the last minute": {
+      "main": [
+        [
+          {
+            "node": "Within rate limit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Within rate limit?": {
+      "main": [
+        [
+          {
+            "node": "Under limit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Under limit?": {
+      "main": [
+        [
+          {
+            "node": "Seen this message?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "429 Too many requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seen this message?": {
+      "main": [
+        [
+          {
+            "node": "Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "200 Already received",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Enqueue job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enqueue job": {
+      "main": [
+        [
+          {
+            "node": "Audit: received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit: received": {
+      "main": [
+        [
+          {
+            "node": "202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

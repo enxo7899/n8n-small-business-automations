@@ -1,0 +1,1027 @@
+{
+  "id": "hubWorker0000001",
+  "name": "Hub 02 · Queue worker (claim, lease, retry, dead-letter)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Hub 02 · Queue worker\nRuns every minute (and on demand). Safe to run many copies at once:\n1. **Recover** jobs whose lease expired (a worker crashed mid-job) → back to `queued`.\n2. **Fetch** due jobs, urgent first, oldest first.\n3. **Claim** each with a conditional update (`status = queued` → `processing`). If another worker got there first the update matches 0 rows and this worker skips it. No double processing.\n4. **Process** one at a time (Hub 03). Success → `done`.\n5. Failure → retry with exponential backoff (1, 2, 4 min…). After `max_attempts` → **dead letter** + alert. Dead letters can be replayed from the Admin API.",
+        "height": 320,
+        "width": 700
+      },
+      "id": "5ceee174-fa46-5732-ac3c-bf2c79ceac28",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -900,
+        -620
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "43d2068e-e5bd-5059-9c68-aaf2739bbf21",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "47957be4-23d9-5830-9ff3-c999c17fda1c",
+      "name": "Run now (from Admin API)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -880,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "worker_id",
+              "name": "worker_id",
+              "type": "string",
+              "value": "={{ 'w-' + $execution.id }}"
+            },
+            {
+              "id": "now",
+              "name": "now",
+              "type": "string",
+              "value": "={{ $now.toUTC().toISO() }}"
+            },
+            {
+              "id": "lease_until",
+              "name": "lease_until",
+              "type": "string",
+              "value": "={{ $now.toUTC().plus({ minutes: 5 }).toISO() }}"
+            },
+            {
+              "id": "batch",
+              "name": "batch",
+              "type": "number",
+              "value": "5"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "68ba59f0-df80-5af6-98d2-e2e0fe85c629",
+      "name": "Worker config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -660,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "processing"
+            },
+            {
+              "keyName": "lease_until",
+              "condition": "lt",
+              "keyValue": "={{ $('Worker config').first().json.now }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "queued",
+            "worker_id": "",
+            "last_error": "lease expired (worker stopped mid-job)"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "worker_id",
+              "displayName": "worker_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_error",
+              "displayName": "last_error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "2d5c0fa1-9e7c-5b82-9c98-8279260ac515",
+      "name": "Recover expired leases",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -440,
+        20
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "queued"
+            },
+            {
+              "keyName": "available_at",
+              "condition": "lte",
+              "keyValue": "={{ $('Worker config').first().json.now }}"
+            }
+          ]
+        },
+        "limit": "={{ $('Worker config').first().json.batch }}",
+        "orderBy": true,
+        "orderByColumn": "priority",
+        "orderByDirection": "ASC"
+      },
+      "id": "5cd6078a-389d-5675-85a1-f3f5ace6cf89",
+      "name": "Due jobs (urgent first)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -220,
+        20
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.job_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "queued"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "processing",
+            "worker_id": "={{ $('Worker config').first().json.worker_id }}",
+            "lease_until": "={{ $('Worker config').first().json.lease_until }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "worker_id",
+              "displayName": "worker_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "lease_until",
+              "displayName": "lease_until",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "249b97fc-48bb-5edb-b901-43d5210f37a8",
+      "name": "Claim (conditional update)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        20
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "3b2cdd05-8dc4-5fd5-965d-bbde089d8bab",
+      "name": "One job at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        220,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "hubProcessJob001",
+          "cachedResultName": "Hub 03 · Process job (budget, PII redaction, triage, policy, agent, output guard)",
+          "cachedResultUrl": "/workflow/hubProcessJob001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "job_id": "={{ $json.job_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "62ebaf36-9b86-536c-b535-79c0ea093d2f",
+      "name": "Process job (Hub 03)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        460,
+        100
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $('One job at a time').item.json.job_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "done",
+            "finished_at": "={{ $now.toUTC().toISO() }}",
+            "route": "={{ $json.route }}",
+            "result_status": "={{ $json.result_status }}",
+            "task_id": "={{ $json.task_id || '' }}",
+            "latency_s": "={{ Math.round(($now.toMillis() - DateTime.fromISO($('One job at a time').item.json.received_at).toMillis()) / 1000) }}",
+            "lease_until": "",
+            "last_error": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "finished_at",
+              "displayName": "finished_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "route",
+              "displayName": "route",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "result_status",
+              "displayName": "result_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "task_id",
+              "displayName": "task_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "latency_s",
+              "displayName": "latency_s",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "lease_until",
+              "displayName": "lease_until",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_error",
+              "displayName": "last_error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "06b05394-c637-53fb-b0a6-5746fe50a7a1",
+      "name": "Mark done",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const j = $('One job at a time').first().json;\nconst err = String(($input.first().json.error && ($input.first().json.error.message || $input.first().json.error)) || 'unknown error').slice(0, 400);\nconst attempts = Number(j.attempts || 0) + 1, max = Number(j.max_attempts || 3);\nconst dead = attempts >= max;\nconst backoffMin = Math.pow(2, attempts - 1);            // 1, 2, 4 ... minutes\nreturn [{ json: { job_id: j.job_id, tenant_id: j.tenant_id, attempts, dead, error: err,\n  status: dead ? 'dead' : 'queued', available_at: $now.toUTC().plus({ minutes: backoffMin }).toISO(), backoff_min: backoffMin } }];"
+      },
+      "id": "4b1b0fd9-ec90-5b3d-bb1b-0cbfdd31b1cc",
+      "name": "Retry or dead-letter?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_queue"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.job_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status }}",
+            "attempts": "={{ $json.attempts }}",
+            "available_at": "={{ $json.available_at }}",
+            "last_error": "={{ $json.error }}",
+            "lease_until": "",
+            "worker_id": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "attempts",
+              "displayName": "attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "available_at",
+              "displayName": "available_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_error",
+              "displayName": "last_error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "lease_until",
+              "displayName": "lease_until",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "worker_id",
+              "displayName": "worker_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "15f1146e-595e-5181-ac8b-f6774e6a1dde",
+      "name": "Schedule retry / dead-letter",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_audit"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "job_id": "={{ $('Retry or dead-letter?').item.json.job_id }}",
+            "tenant_id": "={{ $('Retry or dead-letter?').item.json.tenant_id }}",
+            "stage": "={{ $('Retry or dead-letter?').item.json.dead ? 'dead_letter' : 'retry_scheduled' }}",
+            "detail": "={{ JSON.stringify({ attempt: $('Retry or dead-letter?').item.json.attempts, error: $('Retry or dead-letter?').item.json.error, next_in_min: $('Retry or dead-letter?').item.json.dead ? null : $('Retry or dead-letter?').item.json.backoff_min }) }}",
+            "at": "={{ $now.toUTC().toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "tenant_id",
+              "displayName": "tenant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "at",
+              "displayName": "at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "e734b148-e943-5379-9263-55636c5ca3e2",
+      "name": "Audit: failure",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1160,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "looseTypeValidation": true,
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "52b578b8-eb92-493e-adc9-5daa6274ee26",
+              "leftValue": "={{ $('Retry or dead-letter?').item.json.dead }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "915746b5-67f5-5333-96ab-892d4868bfc5",
+      "name": "Dead letter?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1380,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "sbSendMessage001",
+          "cachedResultName": "02 · Send message once (idempotent outbox)",
+          "cachedResultUrl": "/workflow/sbSendMessage001"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idempotency_key": "={{ 'dlq:' + $('Retry or dead-letter?').item.json.job_id }}",
+            "channel": "email",
+            "to": "ops@hub.example",
+            "subject": "=Dead letter: {{ $('Retry or dead-letter?').item.json.job_id }} ({{ $('Retry or dead-letter?').item.json.tenant_id }})",
+            "body": "=Job {{ $('Retry or dead-letter?').item.json.job_id }} failed {{ $('Retry or dead-letter?').item.json.attempts }} times and was moved to the dead-letter queue.\nLast error: {{ $('Retry or dead-letter?').item.json.error }}\nReplay: POST /webhook/hub/admin {\"action\":\"replay\",\"job_id\":\"{{ $('Retry or dead-letter?').item.json.job_id }}\"}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "to",
+              "displayName": "to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "id": "656df655-0f4d-55ac-8e11-abef948be3c3",
+      "name": "Alert ops (once per job)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1600,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "let claimed = 0; try { claimed = $('Claim (conditional update)').all().filter(i => i.json.job_id).length; } catch (e) {}\nreturn [{ json: { worker_id: $('Worker config').first().json.worker_id, claimed } }];"
+      },
+      "id": "26d28c60-1f6a-524c-8d2e-379dd004e58b",
+      "name": "Batch summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        -160
+      ]
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Worker config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (from Admin API)": {
+      "main": [
+        [
+          {
+            "node": "Worker config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Worker config": {
+      "main": [
+        [
+          {
+            "node": "Recover expired leases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recover expired leases": {
+      "main": [
+        [
+          {
+            "node": "Due jobs (urgent first)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Due jobs (urgent first)": {
+      "main": [
+        [
+          {
+            "node": "Claim (conditional update)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim (conditional update)": {
+      "main": [
+        [
+          {
+            "node": "One job at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One job at a time": {
+      "main": [
+        [
+          {
+            "node": "Batch summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process job (Hub 03)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process job (Hub 03)": {
+      "main": [
+        [
+          {
+            "node": "Mark done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retry or dead-letter?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry or dead-letter?": {
+      "main": [
+        [
+          {
+            "node": "Schedule retry / dead-letter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule retry / dead-letter": {
+      "main": [
+        [
+          {
+            "node": "Audit: failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit: failure": {
+      "main": [
+        [
+          {
+            "node": "Dead letter?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dead letter?": {
+      "main": [
+        [
+          {
+            "node": "Alert ops (once per job)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One job at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark done": {
+      "main": [
+        [
+          {
+            "node": "One job at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert ops (once per job)": {
+      "main": [
+        [
+          {
+            "node": "One job at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "sbErrorHandler01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

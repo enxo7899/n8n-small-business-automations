@@ -1,0 +1,1043 @@
+{
+  "id": "hubSetupTables01",
+  "name": "Hub 00 · Setup: tables, tenants, keys, knowledge",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Client Ops Hub · setup (run once)\nCreates the hub tables (skips existing), then upserts the demo tenants, their knowledge base and client accounts. API keys are hashed with SHA-256 before they are stored; the plain demo keys are only in the README.",
+        "height": 220,
+        "width": 420
+      },
+      "id": "3f049dda-a654-5e32-a893-5bd767cc7cea",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "94d71184-f786-535d-a98e-8cfd9b2ad6a6",
+      "name": "Run setup",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_tenants",
+        "columns": {
+          "column": [
+            {
+              "name": "tenant_id",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "vertical",
+              "type": "string"
+            },
+            {
+              "name": "diary_id",
+              "type": "string"
+            },
+            {
+              "name": "api_key_hash",
+              "type": "string"
+            },
+            {
+              "name": "staff_key_hash",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "rate_limit_per_min",
+              "type": "number"
+            },
+            {
+              "name": "daily_token_budget",
+              "type": "number"
+            },
+            {
+              "name": "sla_minutes_urgent",
+              "type": "number"
+            },
+            {
+              "name": "sla_minutes_normal",
+              "type": "number"
+            },
+            {
+              "name": "approval_categories",
+              "type": "string"
+            },
+            {
+              "name": "red_flags",
+              "type": "string"
+            },
+            {
+              "name": "emergency_message",
+              "type": "string"
+            },
+            {
+              "name": "tone",
+              "type": "string"
+            },
+            {
+              "name": "staff_email",
+              "type": "string"
+            },
+            {
+              "name": "owner_email",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "a4de5163-2db0-589f-9c74-d4db397a7032",
+      "name": "Create hub_tenants",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -180,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_queue",
+        "columns": {
+          "column": [
+            {
+              "name": "job_id",
+              "type": "string"
+            },
+            {
+              "name": "tenant_id",
+              "type": "string"
+            },
+            {
+              "name": "channel",
+              "type": "string"
+            },
+            {
+              "name": "dedupe_key",
+              "type": "string"
+            },
+            {
+              "name": "sender",
+              "type": "string"
+            },
+            {
+              "name": "sender_name",
+              "type": "string"
+            },
+            {
+              "name": "subject",
+              "type": "string"
+            },
+            {
+              "name": "body",
+              "type": "string"
+            },
+            {
+              "name": "priority",
+              "type": "number"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "attempts",
+              "type": "number"
+            },
+            {
+              "name": "max_attempts",
+              "type": "number"
+            },
+            {
+              "name": "available_at",
+              "type": "string"
+            },
+            {
+              "name": "lease_until",
+              "type": "string"
+            },
+            {
+              "name": "worker_id",
+              "type": "string"
+            },
+            {
+              "name": "last_error",
+              "type": "string"
+            },
+            {
+              "name": "received_at",
+              "type": "string"
+            },
+            {
+              "name": "finished_at",
+              "type": "string"
+            },
+            {
+              "name": "route",
+              "type": "string"
+            },
+            {
+              "name": "result_status",
+              "type": "string"
+            },
+            {
+              "name": "task_id",
+              "type": "string"
+            },
+            {
+              "name": "latency_s",
+              "type": "number"
+            },
+            {
+              "name": "chaos",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "0ba513a3-552c-5099-8d1a-4c683364ad19",
+      "name": "Create hub_queue",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        20,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_tasks",
+        "columns": {
+          "column": [
+            {
+              "name": "task_id",
+              "type": "string"
+            },
+            {
+              "name": "tenant_id",
+              "type": "string"
+            },
+            {
+              "name": "job_id",
+              "type": "string"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            },
+            {
+              "name": "reasons",
+              "type": "string"
+            },
+            {
+              "name": "customer",
+              "type": "string"
+            },
+            {
+              "name": "channel",
+              "type": "string"
+            },
+            {
+              "name": "message",
+              "type": "string"
+            },
+            {
+              "name": "draft_reply",
+              "type": "string"
+            },
+            {
+              "name": "final_reply",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "sla_due",
+              "type": "string"
+            },
+            {
+              "name": "created_at",
+              "type": "string"
+            },
+            {
+              "name": "decided_at",
+              "type": "string"
+            },
+            {
+              "name": "decided_by",
+              "type": "string"
+            },
+            {
+              "name": "note",
+              "type": "string"
+            },
+            {
+              "name": "escalated",
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "a5df847b-9c91-53d8-9780-b44c6678be9f",
+      "name": "Create hub_tasks",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_usage",
+        "columns": {
+          "column": [
+            {
+              "name": "tenant_id",
+              "type": "string"
+            },
+            {
+              "name": "day",
+              "type": "string"
+            },
+            {
+              "name": "job_id",
+              "type": "string"
+            },
+            {
+              "name": "model_calls",
+              "type": "number"
+            },
+            {
+              "name": "est_tokens",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "81edbc46-5800-5d3e-a999-8403c8dfcba9",
+      "name": "Create hub_usage",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        420,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_audit",
+        "columns": {
+          "column": [
+            {
+              "name": "job_id",
+              "type": "string"
+            },
+            {
+              "name": "tenant_id",
+              "type": "string"
+            },
+            {
+              "name": "stage",
+              "type": "string"
+            },
+            {
+              "name": "detail",
+              "type": "string"
+            },
+            {
+              "name": "at",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "86136bc3-8daa-52df-8962-c84c5104edd5",
+      "name": "Create hub_audit",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        620,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_kb",
+        "columns": {
+          "column": [
+            {
+              "name": "kb_key",
+              "type": "string"
+            },
+            {
+              "name": "tenant_id",
+              "type": "string"
+            },
+            {
+              "name": "topic",
+              "type": "string"
+            },
+            {
+              "name": "answer",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "d4e4d061-6be9-5269-8505-a1e724927cdf",
+      "name": "Create hub_kb",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        820,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_accounts",
+        "columns": {
+          "column": [
+            {
+              "name": "account_key",
+              "type": "string"
+            },
+            {
+              "name": "tenant_id",
+              "type": "string"
+            },
+            {
+              "name": "email",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "balance_gbp",
+              "type": "number"
+            },
+            {
+              "name": "last_invoice",
+              "type": "string"
+            },
+            {
+              "name": "plan",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "b5cd2ad1-e20f-53d6-a15f-605d28952003",
+      "name": "Create hub_accounts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1020,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "hub_settings",
+        "columns": {
+          "column": [
+            {
+              "name": "key",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "8c67e4e3-430c-56a6-9ff8-4fc24bdd20c4",
+      "name": "Create hub_settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1220,
+        120
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Demo API keys are documented in hub/README.md. Only their SHA-256 hashes are stored.\nconst T = [\n  { tenant_id: 'riverside-vets', name: 'Riverside Vets', vertical: 'vet', diary_id: 'riverside-vets',\n    api_key: 'rv_demo_key_2026', staff_key: 'rv_staff_demo_2026',\n    rate_limit_per_min: 20, daily_token_budget: 60000, sla_minutes_urgent: 15, sla_minutes_normal: 240,\n    approval_categories: 'complaint,refund_request,clinical_question',\n    red_flags: \"chocolate|xylitol|grape|raisin|lil(y|ies)|rat (bait|poison)|antifreeze|not breathing|can'?t breathe|collaps|seizure|fitting|hit by (a )?car|bloat|straining.*(urin|wee|litter)|bleeding heavily\",\n    emergency_message: 'This sounds like an emergency. Please call Riverside Vets now on 01632 960 123 (out of hours: 01632 960 999) and come straight in. Do not wait for an email reply.',\n    tone: 'warm, calm, practical; sign off \"Riverside Vets reception\"', staff_email: 'reception@riverside-vets.example',\n    owner_email: 'owner@riverside-vets.example', status: 'active' },\n  { tenant_id: 'brightsmile-dental', name: 'BrightSmile Dental', vertical: 'dental', diary_id: 'brightsmile-dental',\n    api_key: 'bs_demo_key_2026', staff_key: 'bs_staff_demo_2026',\n    rate_limit_per_min: 20, daily_token_budget: 60000, sla_minutes_urgent: 30, sla_minutes_normal: 480,\n    approval_categories: 'complaint,refund_request,clinical_question,billing_dispute',\n    red_flags: \"swell\\\\w*.*(breath|swallow)|(breath|swallow)\\\\w*.*swell|can'?t (breathe|swallow)|uncontrolled bleeding|knocked out (a |my )?(adult )?tooth\",\n    emergency_message: 'Please call 999 now if your swelling affects breathing or swallowing. For a knocked-out adult tooth or heavy bleeding call us on 01273 555 010 straight away (out of hours: NHS 111).',\n    tone: 'friendly, reassuring, professional; sign off \"BrightSmile Dental reception\"', staff_email: 'reception@brightsmile.example',\n    owner_email: 'practice.manager@brightsmile.example', status: 'active' },\n  { tenant_id: 'ledger-and-co', name: 'Ledger & Co Chartered Accountants', vertical: 'accounting', diary_id: 'ledger-and-co',\n    api_key: 'lc_demo_key_2026', staff_key: 'lc_staff_demo_2026',\n    rate_limit_per_min: 10, daily_token_budget: 60000, sla_minutes_urgent: 60, sla_minutes_normal: 1440,\n    approval_categories: 'complaint,refund_request,tax_advice,fee_dispute',\n    red_flags: 'hmrc (investigation|enquiry|inquiry)|bailiff|winding.up|tax tribunal|penalty notice',\n    emergency_message: 'Thanks for letting us know. Because this involves HMRC action or a legal deadline, a partner will call you today. If you have a letter, reply with a photo of it.',\n    tone: 'clear, precise, reassuring; no tax advice; sign off \"Ledger & Co client team\"', staff_email: 'clientteam@ledgerandco.example',\n    owner_email: 'partners@ledgerandco.example', status: 'active' },\n  { tenant_id: 'sandbox-limits', name: 'Sandbox (limits test)', vertical: 'accounting', diary_id: 'ledger-and-co',\n    api_key: 'sb_demo_key_2026', staff_key: 'sb_staff_demo_2026',\n    rate_limit_per_min: 3, daily_token_budget: 1, sla_minutes_urgent: 1, sla_minutes_normal: 1,\n    approval_categories: 'complaint', red_flags: 'zzzz-never', emergency_message: 'n/a',\n    tone: 'neutral', staff_email: 'sandbox@hub.example', owner_email: 'sandbox-owner@hub.example', status: 'active' },\n];\nreturn T.map(t => ({ json: t }));"
+      },
+      "id": "eec5465d-27b3-505c-acd3-7f87f04f5ab8",
+      "name": "Demo tenants",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.api_key }}",
+        "dataPropertyName": "api_key_hash",
+        "encoding": "hex"
+      },
+      "id": "6e56a0f0-2d89-5056-b1e8-47b35cce94c6",
+      "name": "Hash API key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.staff_key }}",
+        "dataPropertyName": "staff_key_hash",
+        "encoding": "hex"
+      },
+      "id": "80a17c4e-6ec2-5c2d-b69c-1270c111e595",
+      "name": "Hash staff key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(i => { const { api_key, staff_key, ...rest } = i.json; return { json: rest }; });"
+      },
+      "id": "50bcf701-b468-57c5-8bc5-c1dac6f877c4",
+      "name": "Drop plain keys",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2020,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "tenant_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.tenant_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "3fa3bcde-69d6-577c-b811-06caa961b94c",
+      "name": "Upsert tenants",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2220,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const K = {\n  'riverside-vets': [\n    ['opening hours', 'Mon-Fri 09:00-17:30, Sat 09:00-13:00. Out of hours emergencies: 01632 960 999.'],\n    ['prices', 'Consultation £48. Vaccination booster £62. Nurse clinic £25. Dental scale & polish from £280 (estimate after exam).'],\n    ['pet health club', '£16.50/month: annual vaccinations, 2 health checks, flea and worm treatment, 10% off other treatment.'],\n    ['location', '12 Riverside Walk, Brighton BN2 1AA. Free car park behind the clinic.'],\n    ['payment', 'Payment is due at the time of treatment. Card, Apple Pay, Google Pay. Insurance direct claims for approved insurers.'],\n  ],\n  'brightsmile-dental': [\n    ['opening hours', 'Mon, Tue, Thu 8:30-17:00; Wed 8:30-19:00; Fri 8:30-15:00; closed weekends.'],\n    ['prices', 'New patient exam with X-rays £65. Hygienist £58. White filling from £120. Whitening (home kit) £295.'],\n    ['location', '14 Harbour Street, Brighton BN1 2AB. Two free patient spaces behind the building.'],\n    ['cancellation', '24 hours notice please. Missed appointments may be charged £25.'],\n    ['finance', 'Payment plans for treatment over £500, 0% over 12 months, subject to approval.'],\n  ],\n  'ledger-and-co': [\n    ['fees', 'Sole trader self assessment from £350 + VAT a year. Limited company package from £195/month + VAT. Bookkeeping from £120/month.'],\n    ['deadlines', 'Self assessment online filing and payment: 31 January. We need your records by 31 October. Company accounts: 9 months after year end.'],\n    ['what to send', 'Bank statements, sales invoices, receipts for expenses, P60/P45, pension and gift aid statements, rental income and costs.'],\n    ['meetings', 'Free 30-minute review calls Mon-Fri 9:00-17:00, booked in 30-minute slots.'],\n    ['scope', 'We do not give investment, mortgage or pension advice.'],\n  ],\n  'sandbox-limits': [['about', 'Test tenant.']],\n};\nreturn Object.entries(K).flatMap(([tenant_id, rows]) => rows.map(([topic, answer]) => ({ json: { kb_key: tenant_id + ':' + topic, tenant_id, topic, answer } })));"
+      },
+      "id": "50b5ccc7-9aa6-5de3-af1d-de2d2b31c852",
+      "name": "Knowledge base",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_kb"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "kb_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.kb_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "78bfb5db-f4fb-55d3-b4cc-62c89ec8a8db",
+      "name": "Upsert knowledge",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1620,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  ['riverside-vets', 'tom.price@example.com', 'Tom Price', 186.40, 'RV-1102 due 30 Nov: dental scale & polish', 'Pay as you go'],\n  ['riverside-vets', 'hannah.lewis@example.com', 'Hannah Lewis', 42.00, 'RV-1110 due 5 Dec: vaccination', 'Pay as you go'],\n  ['riverside-vets', 'sarah.collins@example.com', 'Sarah Collins', 0, 'RV-1041 paid 12 Nov', 'Pet Health Club'],\n  ['brightsmile-dental', 'gary.price@example.com', 'Gary Price', 95.00, 'BS-2207 check-up 18 Nov (disputed)', 'Private'],\n  ['brightsmile-dental', 'aisha.khan@example.com', 'Aisha Khan', 0, 'BS-2190 paid', 'Denplan'],\n  ['ledger-and-co', 'mia.chen@example.com', 'Mia Chen (Chen Design Ltd)', 585.00, 'LC-5521 Q3 bookkeeping, due 15 Dec', 'Limited company package'],\n  ['ledger-and-co', 'owen.hughes@example.com', 'Owen Hughes', 0, 'LC-5410 self assessment paid', 'Sole trader'],\n].map(([tenant_id, email, name, balance_gbp, last_invoice, plan]) => ({ json: { account_key: tenant_id + ':' + email, tenant_id, email, name, balance_gbp, last_invoice, plan } }));"
+      },
+      "id": "f0f0e135-4e4b-5baa-b698-673c0ecbcc8b",
+      "name": "Client accounts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_accounts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "account_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.account_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "fb8a46f7-2405-5228-831c-71236e0f3238",
+      "name": "Upsert accounts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1620,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { key: 'admin_key_hash', plain: 'hub_admin_demo_key_change_me' } }];"
+      },
+      "id": "5da1f7b9-7dff-5efc-9574-23520292df84",
+      "name": "Admin key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.plain }}",
+        "dataPropertyName": "value",
+        "encoding": "hex"
+      },
+      "id": "94e61056-332c-5fbd-8802-ddf05ef75333",
+      "name": "Hash admin key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "hub_settings"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "key",
+              "condition": "eq",
+              "keyValue": "={{ $json.key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "key": "={{ $json.key }}",
+            "value": "={{ $json.value }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "key",
+              "displayName": "key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "value",
+              "displayName": "value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "17aa1d9a-e60f-57dc-b201-3cdff1da1a89",
+      "name": "Upsert admin key",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1820,
+        480
+      ]
+    }
+  ],
+  "connections": {
+    "Run setup": {
+      "main": [
+        [
+          {
+            "node": "Create hub_tenants",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_tenants": {
+      "main": [
+        [
+          {
+            "node": "Create hub_queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_queue": {
+      "main": [
+        [
+          {
+            "node": "Create hub_tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_tasks": {
+      "main": [
+        [
+          {
+            "node": "Create hub_usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_usage": {
+      "main": [
+        [
+          {
+            "node": "Create hub_audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_audit": {
+      "main": [
+        [
+          {
+            "node": "Create hub_kb",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_kb": {
+      "main": [
+        [
+          {
+            "node": "Create hub_accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_accounts": {
+      "main": [
+        [
+          {
+            "node": "Create hub_settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create hub_settings": {
+      "main": [
+        [
+          {
+            "node": "Demo tenants",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Knowledge base",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Client accounts",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Admin key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo tenants": {
+      "main": [
+        [
+          {
+            "node": "Hash API key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash API key": {
+      "main": [
+        [
+          {
+            "node": "Hash staff key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash staff key": {
+      "main": [
+        [
+          {
+            "node": "Drop plain keys",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drop plain keys": {
+      "main": [
+        [
+          {
+            "node": "Upsert tenants",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Knowledge base": {
+      "main": [
+        [
+          {
+            "node": "Upsert knowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Client accounts": {
+      "main": [
+        [
+          {
+            "node": "Upsert accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Admin key": {
+      "main": [
+        [
+          {
+            "node": "Hash admin key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash admin key": {
+      "main": [
+        [
+          {
+            "node": "Upsert admin key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

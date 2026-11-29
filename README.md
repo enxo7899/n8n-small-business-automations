@@ -1,6 +1,6 @@
 # n8n automations for small service businesses
 
-Eleven working n8n workflows for the kind of clients who run on phones, inboxes and spreadsheets: **vet clinics, dental practices and accounting firms**. Each one uses AI where judgement is needed and plain code where rules matter, and each one is built to be safe to re-run.
+Eleven working n8n demos plus one multi-tenant platform ([Client Ops Hub](hub/)) for the kind of clients who run on phones, inboxes and spreadsheets: **vet clinics, dental practices and accounting firms**. Each one uses AI where judgement is needed and plain code where rules matter, and each one is built to be safe to re-run.
 
 Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current AI nodes (AI Agent v3.1, Information Extractor, Basic LLM Chain, AI Agent tool, Guardrails, Vector stores, MCP Server Trigger + MCP Client, Evaluations, Workflow tools, Data tables).
 
@@ -27,6 +27,18 @@ Built and tested on **n8n 2.49.8** (current stable, Nov 2026) with the current A
 | 9 | [The practice as an MCP server](demos/09-practice-mcp-server/) | Dental practice | MCP Server Trigger with token auth and 7 guarded tools, usable from Claude/ChatGPT; plus an n8n copilot using the MCP Client |
 | 10 | [Bank reconciliation + chasing](demos/10-bank-reconciliation-and-chasing/) | Accounting firm | 4-pass deterministic matching, AI only for leftovers with confidence, idempotent statement import, tone-by-rules chase emails, report |
 | 11 | [AI quality lab (evaluations)](demos/11-ai-quality-lab/) | Any | n8n Evaluations against the live Demo 7 agent: routing, facts, no-leak and safety metrics plus an AI judge, compared run to run |
+
+## The flagship: Client Ops Hub
+
+**[hub/](hub/)** is the full production-style project: a **multi-tenant AI operations platform** in 8 n8n workflows that one automation agency could run for all its clients at once.
+
+- One authenticated intake API for email, WhatsApp/SMS, voice transcripts and web forms, with per-client keys (stored hashed), rate limits and de-duplication. Answers `202` in milliseconds.
+- A real job queue in n8n: priorities, atomic claiming, leases with crash recovery, exponential backoff, dead letters and replay.
+- Per message: AI budget check, PII redaction (card numbers destroyed before any model sees them), AI triage, a **policy engine in code**, a tenant-scoped agent with 5 tools (knowledge base, the sender's own account, diary, booking, callback), and an **output guard** that blocks invented prices and unknown addresses.
+- Staff tasks API with race-safe approve/edit/reject, an SLA monitor that escalates once, an admin API that onboards a new client in one call, and a live ops dashboard.
+- An end-to-end test suite (75 checks, 11 real scenarios, all passing) plus architecture, API, runbook and design-decision docs.
+
+![Client Ops Hub dashboard](hub/screenshots/dashboard.png)
 
 ## How every workflow is built
 
@@ -74,6 +86,7 @@ inbound (webhook / chat / schedule)
 shared/   00 setup · 01 error handler · 02 send once · 03 availability · 04 booking
 demos/    one folder per demo: workflow.json, README, screenshots, sample inputs
 scripts/  test_all.sh: runs every scenario (Demos 1-3) against your n8n
+hub/      Client Ops Hub: 8 workflows, docs/, scripts/hub_test.py, screenshots/
 ```
 
 ---
